@@ -1,0 +1,483 @@
+"""The edited molecule (no Qt): atoms, undo, and free or symmetry-locked editing."""
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+
+from . import displacement as disp
+from . import pointgroups as pg
+from . import symmetry as sym
+from .analysis import analyze, standard_coordinates
+from .elements import Atom, covalent_radius
+
+
+class Molecule:
+    """Build mode, free: ``atoms`` is the truth and the groups are detected.
+
+    Build mode, locked: ``unique_atoms`` is the truth, in the standard frame of
+    ``locked_group`` with the symmetry centre at the origin, and ``atoms`` is
+    its expansion.  Editing one atom edits its whole orbit; an atom that
+    leaves its symmetry element gets more images.
+
+    Displacement mode (``reference`` set): the reference geometry is fixed and
+    ``atoms`` is the reference plus a displacement; no atom is created or
+    deleted.  With ``irrep_lock`` an atom moves with its whole orbit, inside the
+    irrep chosen for the orbit (``irrep_choice``); without it, atoms move
+    freely and the group drops as far as needed.  Leaving the mode restores
+    the reference.
+    """
+
+    SNAP = 0.15         # Å: locked mode snaps atoms this close onto symmetry elements
+    UNDO_DEPTH = 200
+    BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
+    FORCE_MAX_TOL = 1.0     # Å: forcing a group gives up beyond this tolerance
+    DISPLACEMENT_TOL = 1e-4     # Å: detection tolerance against an exact reference
+
+    def __init__(self):
+        self.atoms: list[Atom] = []
+        self.tol = 0.10                         # Å, symmetry detection
+        self.chosen_group: str | None = None    # description group picked by the user
+        self.frame_index = 0
+        self.locked_group: str | None = None
+        self.electronic_group: str | None = None    # forced lower group, kept for export
+        self.unique_atoms: list[Atom] = []
+        self.image_of: list[tuple[int, int]] = []   # per atom: (unique index, operation index)
+        self.reference: list[Atom] | None = None    # displacement mode: the fixed geometry
+        self.reference_group: str | None = None     # its group, the one the irreps refer to
+        self.irrep_lock = False                 # displacement mode: moves keep the irrep
+        self.irrep_choice: dict[int, str | None] = {}   # reference orbit -> irrep
+        self._reference_result = None
+        self.listeners = []                     # called with reanalysed: bool
+        self._analysis = None
+        self._bonds = None
+        self._undo, self._redo = [], []
+
+    # ------------------------------------------------------------------ undo
+    _STATE = ('atoms', 'locked_group', 'unique_atoms', 'image_of', 'chosen_group',
+              'frame_index', 'electronic_group', 'reference', 'reference_group', 'irrep_lock',
+              'irrep_choice')
+
+    def _snapshot(self):
+        return copy.deepcopy({name: getattr(self, name) for name in self._STATE})
+
+    def push_undo(self):
+        self._undo = self._undo[-self.UNDO_DEPTH + 1:] + [self._snapshot()]
+        self._redo.clear()
+
+    def undo(self):
+        if self._undo:
+            self._redo.append(self._snapshot())
+            self._restore(self._undo.pop())
+
+    def redo(self):
+        if self._redo:
+            self._undo.append(self._snapshot())
+            self._restore(self._redo.pop())
+
+    def _restore(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+        self._reference_result = None
+        self.changed()
+
+    def changed(self, reanalyse=True):
+        """Tell the listeners; ``reanalyse=False`` during a drag keeps the old analysis."""
+        self._bonds = None
+        if reanalyse:
+            self._analysis = None
+        for listener in self.listeners:
+            listener(reanalyse)
+
+    # ----------------------------------------------------------- derived data
+    @property
+    def positions(self):
+        return np.array([a.position for a in self.atoms], float).reshape(-1, 3)
+
+    @property
+    def displacing(self):
+        return self.reference is not None
+
+    def analysis(self):
+        if self._analysis is None:
+            if self.displacing:     # exact reference: any displacement lowers the group
+                self._analysis = analyze(self.atoms, self.DISPLACEMENT_TOL, self.chosen_group,
+                                         self.frame_index)
+            else:
+                self._analysis = analyze(self.atoms, self.tol, self.chosen_group,
+                                         self.frame_index, self.locked_group)
+        return self._analysis
+
+    def reference_analysis(self):
+        """Analysis of the reference geometry (displacement mode)."""
+        if self._reference_result is None and self.displacing:
+            self._reference_result = analyze(self.reference, self.DISPLACEMENT_TOL,
+                                             self.reference_group)
+        return self._reference_result
+
+    def _symmetry(self):
+        """(centre, operations, perms) of the geometry being edited: the locked
+        group, the reference group, or the detected description group."""
+        result = self.reference_analysis() if self.displacing else self.analysis()
+        if self.locked_group and not self.displacing:
+            ops = pg.standard_operations(self.locked_group)
+            return np.zeros(3), ops, result.perms
+        if result.perms is None:
+            return result.centre, np.eye(3)[None], np.arange(len(self.atoms))[None]
+        return result.centre, result.operations, result.perms
+
+    def bonds(self):
+        """Pairs (i, j) of bonded atoms; ghost atoms have no bonds."""
+        if self._bonds is None:
+            self._bonds = []
+            if len(self.atoms) > 1:
+                p = self.positions
+                dist = np.linalg.norm(p[:, None] - p[None], axis=2)
+                radius = np.array([covalent_radius(a.element) for a in self.atoms])
+                real = np.array([not a.ghost for a in self.atoms])
+                bonded = ((dist < self.BOND_FACTOR * (radius[:, None] + radius[None]))
+                          & (dist > 0.3) & real[:, None] & real[None])
+                i, j = np.where(np.triu(bonded, 1))
+                self._bonds = list(zip(i.tolist(), j.tolist()))
+        return self._bonds
+
+    def neighbours(self, i):
+        return [b if a == i else a for a, b in self.bonds() if i in (a, b)]
+
+    # ------------------------------------------------------------------ edits
+    def set_atoms(self, atoms, locked_group=None, electronic_group=None, push=True):
+        """Replace the molecule.  With ``locked_group`` the atoms are the unique ones."""
+        if push:
+            self.push_undo()
+        atoms = [copy.deepcopy(a) for a in atoms]
+        self.reference, self.irrep_choice, self._reference_result = None, {}, None
+        self.chosen_group, self.frame_index = None, 0
+        self.electronic_group = electronic_group
+        self.locked_group = locked_group
+        if locked_group:
+            self.unique_atoms = atoms
+            self._expand()
+        else:
+            self.atoms = atoms
+        self.changed()
+
+    def _expand(self):
+        ops = pg.standard_operations(self.locked_group)
+        expanded = sym.expand([(a, a.position) for a in self.unique_atoms], ops)
+        self.atoms = [atom.moved_to(q) for atom, q, _, _ in expanded]
+        self.image_of = [(k, g) for _, _, k, g in expanded]
+
+    def _image_nearest(self, unique_index, position):
+        """Index of the image of a unique atom closest to ``position``."""
+        images = [i for i, (k, _) in enumerate(self.image_of) if k == unique_index]
+        return min(images, key=lambda i: np.linalg.norm(self.atoms[i].position - position),
+                   default=None)
+
+    def _snap(self, position):
+        return sym.project_to_site(position, pg.standard_operations(self.locked_group), self.SNAP)
+
+    def add_atom(self, atom):
+        """Add an atom (in locked mode: its orbit).  Returns the new atom's index,
+        or None in displacement mode, which never creates atoms."""
+        if self.displacing:
+            return None
+        self.push_undo()
+        if self.locked_group:
+            self.unique_atoms.append(atom.moved_to(self._snap(atom.position)))
+            self._expand()
+            index = self._image_nearest(len(self.unique_atoms) - 1, atom.position)
+        else:
+            self.atoms.append(atom)
+            index = len(self.atoms) - 1
+        self.changed()
+        return index
+
+    def move_atom(self, i, position, live=False, on_element=False, in_irrep=None):
+        """Move atom i (in locked mode: its orbit; in displacement mode as the
+        lock says).  ``on_element`` keeps the atom on its symmetry plane, axis or
+        point; ``in_irrep`` overrides the lock in displacement mode.  Returns
+        the atom's index afterwards, which changes when a
+        locked orbit grows or shrinks."""
+        position = np.asarray(position, float)
+        if on_element:
+            position = self.keep_on_element(i, position)
+        if self.displacing:
+            self._displace(i, position, self.irrep_lock if in_irrep is None else in_irrep)
+        elif self.locked_group:
+            k, gi = self.image_of[i]
+            g = pg.standard_operations(self.locked_group)[gi]
+            self.unique_atoms[k].position = self._snap(g.T @ position)
+            self._expand()
+            i = self._image_nearest(k, position)
+        else:
+            self.atoms[i].position = position
+        self.changed(reanalyse=not live)
+        return i
+
+    def keep_on_element(self, i, position):
+        """``position`` projected onto the symmetry element atom i sits on (in
+        displacement mode: its reference site)."""
+        centre, ops, _ = self._symmetry()
+        anchor = (self.reference if self.displacing else self.atoms)[i].position - centre
+        fixing = [g for g in ops if np.linalg.norm(g @ anchor - anchor) < sym.MERGE_TOL * 10]
+        return centre + np.mean(fixing, axis=0) @ (np.asarray(position) - centre)
+
+    def snap_to_element(self, position, radius=0.35):
+        """A point on a symmetry element (centre, axis or plane), where an atom
+        gets fewer images: the most symmetric element within ``radius`` Å,
+        else the nearest one."""
+        centre, ops, _ = self._symmetry()
+        x = np.asarray(position, float) - centre
+        candidates = []          # (dimension of the element, distance, point)
+        for g in ops[1:]:
+            powers, h = [np.eye(3)], g
+            while not np.allclose(h, np.eye(3), atol=1e-6) and len(powers) < 2 * pg.MAX_AXIS_ORDER:
+                powers.append(h)
+                h = h @ g
+            projector = np.mean(powers, axis=0)      # onto the points g leaves fixed
+            y = projector @ x
+            candidates.append((round(float(np.trace(projector))), float(np.linalg.norm(x - y)), y))
+        if not candidates:
+            return centre + x
+        near = [c for c in candidates if c[1] < radius]
+        best = (min(near, key=lambda c: (c[0], c[1])) if near
+                else min(candidates, key=lambda c: c[1]))
+        return centre + best[2]
+
+    def preview(self, position):
+        """Where atoms would go if one were placed at ``position``: the orbit in
+        locked mode, else the position itself."""
+        if not self.locked_group or self.displacing:
+            return [np.asarray(position, float)]
+        ops = pg.standard_operations(self.locked_group)
+        return [q for _, q, _, _ in sym.expand([(None, self._snap(position))], ops)]
+
+    def set_label(self, i, element, isotope, ghost):
+        if self.displacing:
+            return
+        self.push_undo()
+        atom = self.unique_atoms[self.image_of[i][0]] if self.locked_group else self.atoms[i]
+        atom.element, atom.isotope, atom.ghost = element, isotope, ghost
+        if self.locked_group:
+            self._expand()
+        self.changed()
+
+    def delete(self, indices):
+        """Delete atoms (in locked mode: their orbits)."""
+        indices = set(indices)
+        if not indices or self.displacing:
+            return
+        self.push_undo()
+        if self.locked_group:
+            orbits = {self.image_of[i][0] for i in indices}
+            self.unique_atoms = [a for k, a in enumerate(self.unique_atoms) if k not in orbits]
+            self._expand()
+        else:
+            self.atoms = [a for k, a in enumerate(self.atoms) if k not in indices]
+        self.changed()
+
+    # --------------------------------------------------------------- symmetry
+    def choose_group(self, name):
+        """Describe the geometry in ``name`` if it fits, else force it (build mode).
+        Returns how far the atoms moved (Å), or None if the group cannot be forced."""
+        if self.displacing:
+            self.chosen_group, self.frame_index = name, 0
+            self.changed()
+            return 0.0
+        if not self.locked_group and name in self.analysis().group_choices:
+            self.chosen_group, self.frame_index = name, 0
+            self.changed()
+            return 0.0
+        return self.force_group(name)
+
+    def force_group(self, name):
+        """Move the atoms into group ``name`` (in its standard frame) and lock it.
+        The tolerance grows until the group is found; an empty molecule just
+        locks.  Returns the largest distance an atom moved, or None."""
+        if not self.atoms:
+            self.push_undo()
+            self.locked_group, self.unique_atoms = name, []
+            self._expand()
+            self.changed()
+            return 0.0
+        found = self._symmetrized_into(name)
+        if found is None:
+            return None
+        result, positions = found
+        moved = np.linalg.norm(positions - self.positions, axis=1).max()
+        coords = standard_coordinates(positions, result)
+        self.push_undo()
+        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        self.locked_group, self.chosen_group, self.frame_index = name, None, 0
+        self._expand()
+        self.changed()
+        return float(moved)
+
+    def next_frame(self):
+        self.frame_index += 1
+        self.changed()
+
+    def set_tolerance(self, tol):
+        self.tol = tol
+        self.changed()
+
+    def _symmetrized_into(self, name):
+        """(analysis, positions): the atoms moved into group ``name``, or None.
+        The fitting tolerance grows until the group fits."""
+        labels = [a.label for a in self.atoms]
+        centroid = self.positions.mean(0)
+        centred = self.positions - centroid
+        tol = self.tol
+        while tol <= self.FORCE_MAX_TOL:
+            fit = sym.fit_group(centred, labels, name, tol)
+            if fit is not None:
+                y = centroid + sym.symmetrize(centred, *reversed(fit))
+                result = analyze([a.moved_to(x) for a, x in zip(self.atoms, y)], self.tol, name)
+                if result.perms is not None and result.description_group == name:
+                    return result, y
+            tol *= 1.4
+        return None
+
+    def lock(self, on):
+        """Switch locked mode; locking needs a geometry that fits the group.
+        In displacement mode the lock says whether moves keep the irrep."""
+        if self.displacing:
+            self.irrep_lock = bool(on)
+            self.changed(reanalyse=False)
+            return True
+        if bool(on) == bool(self.locked_group):
+            return True
+        if on and not self.atoms:
+            return self.force_group('C1') is not None
+        if not on:
+            self.push_undo()
+            self.locked_group = self.chosen_group = None
+            self.changed()
+            return True
+        result = self.analysis()
+        if result.perms is None:
+            return False
+        self.push_undo()
+        coords = standard_coordinates(self.positions, result)
+        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        self.locked_group = result.description_group
+        self._expand()
+        self.changed()
+        return True
+
+    # ------------------------------------------------------ displacement mode
+    def enter_displacement(self):
+        """Fix the current geometry (symmetrized) as the reference."""
+        if self.displacing:
+            return True
+        result = self.analysis()
+        if not self.atoms or result.perms is None:
+            return False
+        self.push_undo()
+        exact = result.centre + sym.symmetrize(self.positions - result.centre,
+                                               result.perms, result.operations)
+        for atom, x in zip(self.atoms, exact):
+            atom.position = x
+        self.reference = copy.deepcopy(self.atoms)
+        self.reference_group = result.description_group
+        self.irrep_lock = bool(self.locked_group)
+        self.irrep_choice = {}
+        self.chosen_group, self.frame_index = None, 0
+        self._reference_result = None
+        self.changed()
+        return True
+
+    def leave_displacement(self):
+        """Back to the reference geometry and build mode."""
+        if not self.displacing:
+            return
+        self.push_undo()
+        self.atoms = self.reference
+        self.reference = None
+        self.chosen_group, self.frame_index = None, 0
+        self._reference_result = None
+        self.changed()
+
+    @property
+    def displacement(self):
+        """(n, 3) displacement from the reference (displacement mode)."""
+        return self.positions - np.array([a.position for a in self.reference])
+
+    def orbit_members(self, k):
+        return np.where(self.reference_analysis().orbit == k)[0]
+
+    def orbit_irrep_labels(self, k):
+        """Irreps the displacements of reference orbit k contain."""
+        result = self.reference_analysis()
+        return disp.irrep_labels(result.description_group, result.operations,
+                                         result.perms, self.orbit_members(k))
+
+    def chosen_irrep(self, k):
+        """The irrep reference orbit k moves in with the lock on (None: it cannot)."""
+        if k not in self.irrep_choice:
+            labels = self.orbit_irrep_labels(k)
+            symmetric = disp.totally_symmetric(
+                self.reference_analysis().description_group)
+            return symmetric if symmetric in labels else None
+        return self.irrep_choice[k]
+
+    def _orbit_basis(self, k, label):
+        result = self.reference_analysis()
+        return disp.basis(result.description_group, result.operations, result.perms,
+                                  self.orbit_members(k), label)
+
+    def set_irrep(self, k, label):
+        """Choose the irrep of reference orbit k; its displacement is projected into it."""
+        self.push_undo()
+        self.irrep_choice[k] = label
+        members = self.orbit_members(k)
+        basis = self._orbit_basis(k, label)
+        d = self.displacement
+        projected = (basis @ (basis.T @ d[members].ravel())).reshape(-1, 3)
+        for atom, ref, step in zip(members, (self.reference[m] for m in members), projected):
+            self.atoms[atom].position = ref.position + step
+        self.changed()
+
+    def _displace(self, i, position, in_irrep):
+        reference = self.reference[i].position
+        if not in_irrep:
+            self.atoms[i].position = position
+            return
+        k = int(self.reference_analysis().orbit[i])
+        members = self.orbit_members(k)
+        label = self.chosen_irrep(k)
+        if label is None:
+            return
+        basis = self._orbit_basis(k, label)
+        row = int(np.where(members == i)[0][0])
+        steps = disp.follow(basis, row, position - reference).reshape(-1, 3)
+        for m, step in zip(members, steps):
+            self.atoms[m].position = self.reference[m].position + step
+
+    def scan_files(self):
+        """The reference and the displacement in the highest group they share:
+        (group, labels, reference coordinates, displacement), in that group's
+        standard frame, with each orbit's unique atom first."""
+        result = self.reference_analysis()
+        d = self.displacement
+        keep = disp.common_operations(result.operations, result.perms, d)
+        ops, perms = result.operations[keep], result.perms[keep]
+        group = pg.name_group(ops)
+        frames = pg.find_frames(ops, group, first=True) if len(ops) > 1 else []
+        frame = frames[0] if frames else np.eye(3)
+        order = []
+        for i in range(len(self.atoms)):
+            if i not in order:
+                order += [int(j) for j in dict.fromkeys(perms[:, i])]
+        reference = (np.array([a.position for a in self.reference]) - result.centre) @ frame.T
+        return (group, [self.atoms[i].label for i in order], reference[order],
+                (d @ frame.T)[order])
+
+    # ----------------------------------------------------------------- export
+    def unique_atom_block(self):
+        """(description group, [(label, position)]) in the group's standard frame."""
+        if self.locked_group and not self.displacing:
+            return self.locked_group, [(a.label, a.position) for a in self.unique_atoms]
+        result = self.analysis()
+        coords = standard_coordinates(self.positions, result)
+        return result.description_group, [(self.atoms[u].label, coords[u]) for u in result.unique]

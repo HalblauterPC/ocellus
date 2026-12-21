@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.venv/
+/*.png
+# Paul's local files: the original upload and test molecules
+/asymol.zip
+/molecule.xyz

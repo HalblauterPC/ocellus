@@ -1,0 +1,201 @@
+"""The window without a display: keys, themes, the character table, bond sticks."""
+import os
+
+import numpy as np
+import pytest
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+QtWidgets = pytest.importorskip('PySide6.QtWidgets')
+QtCore = pytest.importorskip('PySide6.QtCore')
+
+from ocellus import pointgroups as pg  # noqa: E402
+from ocellus.app import MainWindow  # noqa: E402
+from ocellus.elements import Atom, ball_radius  # noqa: E402
+from ocellus.theme import DARK, LIGHT  # noqa: E402
+
+
+@pytest.fixture(scope='module')
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture
+def window(app, tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))     # fresh settings
+    w = MainWindow()
+    w.resize(1200, 800)
+    w.show()
+    app.processEvents()
+    return w
+
+
+def test_select_all_and_delete_selection(window):
+    window.load_preset('Water (C2v)')
+    window.canvas.select_all()
+    assert window.canvas.selection == [0, 1, 2]
+    window.canvas.delete_hovered_or_selected()
+    assert window.molecule.atoms == []
+
+
+def test_delete_deletes_the_hovered_atom_first(window):
+    window.load_preset('Water (C2v)')
+    window.canvas.set_selection([0])
+    window.canvas.hover = 2
+    window.canvas.delete_hovered_or_selected()
+    assert [a.label for a in window.molecule.atoms] == ['O', 'H']
+
+
+def test_themes_switch(window):
+    for theme in (DARK, LIGHT):
+        window.apply_theme(theme)
+        assert window.canvas.theme is theme
+        window.canvas.grab()          # paints without error
+
+
+@pytest.mark.parametrize('name', ['C1', 'Cs', 'C2v', 'D6h', 'Td', 'Oh', 'Ih', 'S8', 'D8d'])
+def test_character_table_fills(window, name):
+    window.panel._fill_character_table(name)
+    table = window.panel.character_table
+    assert table.rowCount() == len(pg.character_table(name))
+    assert table.columnCount() == len(pg.conjugacy_classes(name)) + 1
+
+
+def test_sticks_end_on_the_ball_surfaces(window):
+    canvas = window.canvas
+    a, b = Atom('C', None, [0, 0, 0]), Atom('H', None, [1.09, 0, 0])
+    canvas.view_rotation = np.eye(3)                  # bond along the screen x axis
+    canvas.view_centre = np.zeros(3)
+    ((start, _, end), squash), _ = canvas._visible_stick(a.position, b.position, a, b)
+    assert squash == 0                    # in the screen plane: the round end is seen edge-on
+    canvas.view_rotation = pg.rotation([0, 1, 0], np.pi / 3)    # tilted by 60°: cos 30° = ½
+    assert np.isclose(canvas._visible_stick(a.position, b.position, a, b)[0][1], np.sin(np.pi / 3))
+    canvas.view_rotation = np.eye(3)
+    trim = [np.sqrt(ball_radius(e) ** 2 - 0.105 ** 2) for e in ('C', 'H')]
+    assert np.isclose((start[0] - canvas.project([0, 0, 0])[0][0][0]) / canvas.zoom, trim[0])
+    assert np.isclose((canvas.project(b.position)[0][0][0] - end[0]) / canvas.zoom, trim[1])
+    close = Atom('C', None, [0.3, 0, 0])              # overlapping balls hide the stick
+    assert canvas._visible_stick(a.position, close.position, a, close) is None
+
+
+# ------------------------------------------------- group list, displacement mode
+def test_group_list_offers_every_group_and_forces(window):
+    window.new_molecule()
+    window.panel.refresh()
+
+    def names(menu):
+        found = set()
+        for action in menu.actions():
+            if action.menu():
+                found |= names(action.menu())
+            elif action.data():
+                found.add(action.data())
+        return found
+    assert names(window.panel.group_menu) == set(pg.group_names())
+    families = pg.group_families()
+    assert families['Dnd'][:3] == ['D2d', 'D3d', 'D4d'] and 'Oh' in families['cubic, icosahedral']
+    assert sum(len(v) for v in families.values()) == len(pg.group_names())
+    window.choose_group('Oh')
+    window.panel.refresh()
+    assert window.molecule.locked_group == 'Oh' and window.lock_action.isChecked()
+    assert window.panel.group_label.text().startswith('O')
+
+
+def test_displacement_mode_flow(window, tmp_path, monkeypatch):
+    from ocellus.io import BOHR, read_xyz
+    window.load_preset('Water (C2v)')
+    window.lock_action.setChecked(True)
+    window.displace_action.setChecked(True)
+    molecule = window.molecule
+    assert molecule.displacing and molecule.irrep_lock
+    window.panel.refresh()
+    tree = window.panel.tree
+    column = tree.columnCount() - 1
+    tops = [tree.topLevelItem(r) for r in range(tree.topLevelItemCount())]
+    assert len(tops) == 2                                  # orbits: O, the H pair
+    assert all(tree.itemWidget(item, column) is not None for item in tops)
+    k = int(molecule.reference_analysis().orbit[1])
+    molecule.set_irrep(k, 'B2')
+    molecule.move_atom(1, molecule.atoms[1].position + [0.0, 0.08, 0.05])
+    assert molecule.analysis().description_group == 'Cs'
+    window.canvas.grab()                                   # shadows and arrows paint
+    reference = [a.position.copy() for a in molecule.reference]
+    for kind in ('along', 'towards'):
+        path = tmp_path / f'{kind}.inp'
+        monkeypatch.setattr(QtWidgets.QFileDialog, 'getSaveFileName',
+                            lambda *a, p=path: (str(p), ''))
+        window.save_scan(kind)
+        at = read_xyz((tmp_path / f'{kind}-at.xyz').read_text())
+        second = read_xyz((tmp_path / f'{kind}-{kind}.xyz').read_text())
+        assert [a.label for a in at] == [a.label for a in second]
+        x0 = np.array([a.position for a in at])
+        x1 = np.array([a.position for a in second])
+        d = x1 if kind == 'along' else x1 - x0
+        # oracle: the drawn displacement lengths (frame-independent), and λ in bohr
+        drawn = np.linalg.norm(molecule.displacement, axis=1)
+        assert np.allclose(np.sort(np.linalg.norm(d, axis=1)), np.sort(drawn), atol=1e-5)
+        text = path.read_text()
+        assert f'{kind:<8} file {kind}-{kind}.xyz' in text
+        assert f'to {drawn.sum() / BOHR:.6g}' in text
+    window.displace_action.setChecked(False)
+    assert not molecule.displacing
+    assert np.allclose([a.position for a in molecule.atoms], reference)
+
+
+def test_orbit_tree(window):
+    window.load_preset('Methane (Td)')
+    window.panel.refresh()
+    tree = window.panel.tree
+    assert tree.topLevelItemCount() == 2                   # C, the H4 orbit
+    h = tree.topLevelItem(1)
+    assert h.childCount() == 3 and not h.isExpanded() and h.text(0).endswith('×4')
+    window.panel.expand_all.setChecked(True)
+    assert h.isExpanded()
+    window.panel.expand_all.setChecked(False)
+    h.setSelected(True)                                    # select the orbit's row
+    atom = h.data(0, QtCore.Qt.UserRole)
+    assert window.canvas.selection == [atom]
+    window.canvas.grab()
+    assert len(window.canvas._orbit_mates) == 3            # its images get a ring
+
+
+@pytest.mark.parametrize('style', ['faded', 'translucent', 'same'])
+def test_image_styles_paint(window, style):
+    window.load_preset('Benzene (D6h)')
+    window._set_image_style(style)
+    assert not window.canvas.grab().isNull()
+
+
+def test_one_export_dialog(window, tmp_path, monkeypatch):
+    from ocellus.io import read_qray, read_xyz
+    window.load_preset('Water (C2v)')
+    for name, chosen in (('w.xyz', ''), ('w.inp', 'Qray geometry block (*.inp *.in *.txt)'),
+                         ('w2', 'xyz, all atoms (*.xyz)')):
+        monkeypatch.setattr(QtWidgets.QFileDialog, 'getSaveFileName',
+                            lambda *a, p=tmp_path / name, c=chosen: (str(p), c))
+        window.export()
+    assert len(read_xyz((tmp_path / 'w.xyz').read_text())) == 3
+    assert len(read_xyz((tmp_path / 'w2.xyz').read_text())) == 3
+    assert read_qray((tmp_path / 'w.inp').read_text()).group == 'C2v'
+
+
+def test_view_cube_turns_the_view(window, app):
+    canvas = window.canvas
+    centre = canvas._cube_centre()
+    direction = canvas.cube_direction(*centre)              # the face nearest the viewer
+    assert direction is not None and sum(map(abs, direction)) == 1
+    canvas.look_along((1, 1, 1))
+    for _ in range(40):
+        app.processEvents()
+        QtCore.QThread.msleep(5)
+    assert np.allclose(canvas.view_rotation[2], np.ones(3) / np.sqrt(3))
+    assert np.allclose(canvas.view_rotation @ canvas.view_rotation.T, np.eye(3))
+    assert canvas.cube_direction(*centre) == (1, 1, 1)     # now the corner faces us
+    assert canvas.cube_direction(5, canvas.height() - 5) is None
+
+
+def test_text_scale(window):
+    window.scale_text(1.1)
+    window.scale_text(1.1)
+    assert np.isclose(window.ui_scale, 1.21) and window.canvas.ui_scale == window.ui_scale
+    window.scale_text(None)
+    assert window.ui_scale == 1.0

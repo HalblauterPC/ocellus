@@ -1,0 +1,389 @@
+"""Right-hand panel: the groups, the atom table and the Qray block."""
+from __future__ import annotations
+
+import re
+
+import numpy as np
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QAbstractSpinBox,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from . import pointgroups as pg
+from .elements import parse_label
+from .io import write_qray
+
+COLUMNS = ['#', 'Atom', 'x', 'y', 'z', 'Site', 'Γ (orbit)']
+ATOM = Qt.UserRole              # item data: the atom index
+EDITABLE_COLUMNS = {1, 2, 3, 4}
+COORDINATE_COLUMNS = {2, 3, 4}
+
+
+def group_html(name):
+    """'C3v' -> 'C<sub>3v</sub>'."""
+    match = re.match(r'^([A-Z])(.+)$', name or '')
+    return f'{match.group(1)}<sub>{match.group(2)}</sub>' if match else name
+
+
+def caption(text):
+    return QLabel(text, objectName='caption')
+
+
+class Panel(QWidget):
+    MAX_CHARACTER_TABLE_HEIGHT = 240     # px; large groups scroll
+    def __init__(self, main_window):
+        super().__init__(objectName='panel')
+        self.main_window, self.molecule = main_window, main_window.molecule
+        self.digits = 6                   # decimals in the Qray block
+        self._items = {}                  # atom index -> its row in the tree
+        self._expanded = set()            # orbits (unique atom) the user expanded
+        self._updating = False            # True while the table is filled
+        self._table_group = None          # group shown in the character table
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+        layout.addWidget(self._group_card())
+        layout.addWidget(self._character_table_section())
+        layout.addLayout(self._row(caption('ATOMS'), None, self._expand_all_box()))
+        layout.addWidget(self._atom_tree(), 3)
+        self.tree.setMinimumHeight(150)
+        copy = QPushButton('Copy')
+        copy.clicked.connect(
+            lambda: QGuiApplication.clipboard().setText(self.qray_block.toPlainText()))
+        layout.addLayout(self._row(caption('QRAY INPUT (UNIQUE ATOMS)'), None, copy))
+        self.qray_block = QPlainTextEdit(readOnly=True)
+        self.qray_block.setMinimumHeight(130)
+        layout.addWidget(self.qray_block, 1)
+
+    @staticmethod
+    def _row(*widgets):
+        """Horizontal layout; None is a stretch."""
+        row = QHBoxLayout()
+        for w in widgets:
+            row.addStretch() if w is None else row.addWidget(w)
+        return row
+
+    def _group_card(self):
+        card = QFrame(objectName='card')
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(14, 8, 14, 10)
+        self.lock_badge = caption('')
+        layout.addLayout(self._row(caption('DESCRIPTION GROUP'), None, self.lock_badge))
+        self.group_label = QLabel('C1', objectName='group', textFormat=Qt.RichText)
+        self.details = QLabel('', objectName='sub', textFormat=Qt.RichText, wordWrap=True)
+        layout.addWidget(self.group_label)
+        layout.addWidget(self.details)
+        self.group_button = QToolButton(objectName='groups', popupMode=QToolButton.InstantPopup,
+                                        minimumWidth=90)
+        self.group_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.group_button.setToolTip('The group the geometry is written in (Qray: group). '
+                                     'On top: the subgroups that fit; below, by family: any '
+                                     'group, to force the atoms into it (this locks)')
+        self.group_menu = QMenu(self.group_button)
+        self.group_button.setMenu(self.group_menu)
+        self.frame_button = QPushButton('⟳ frame')
+        self.frame_button.setToolTip('Next equivalent orientation of the standard frame')
+        self.frame_button.clicked.connect(self.molecule.next_frame)
+        self.tolerance = QDoubleSpinBox(decimals=3, minimum=0.001, maximum=0.8, singleStep=0.01)
+        self.tolerance.setValue(self.molecule.tol)
+        self.tolerance.setButtonSymbols(QAbstractSpinBox.NoButtons)    # wheel and arrows
+        self.tolerance.setToolTip('Tolerance of the symmetry detection')
+        self.tolerance.valueChanged.connect(self.molecule.set_tolerance)
+        layout.addLayout(self._row(QLabel('describe in'), self.group_button, self.frame_button,
+                                   None, QLabel('tol Å'), self.tolerance))
+        return card
+
+    def _character_table_section(self):
+        """A collapsible character table of the description group."""
+        section = QWidget()
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.table_toggle = QToolButton(objectName='section', checkable=True)
+        self.table_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.table_toggle.setToolTip('Classes (hover a header for its operations), '
+                                     'characters, and the functions each irrep carries')
+        self.character_table = QTableWidget(editTriggers=QAbstractItemView.NoEditTriggers,
+                                            selectionMode=QAbstractItemView.NoSelection,
+                                            objectName='characters')
+        self.character_table.horizontalHeader().setMinimumSectionSize(24)
+        self.character_table.verticalHeader().setDefaultSectionSize(22)
+        self.character_table.setVisible(False)
+        self.table_toggle.toggled.connect(self._show_character_table)
+        layout.addWidget(self.table_toggle)
+        layout.addWidget(self.character_table)
+        is_open = self.main_window.settings.value('character_table', False, type=bool)
+        self.table_toggle.setChecked(is_open)
+        self.table_toggle.setArrowType(Qt.DownArrow if is_open else Qt.RightArrow)
+        return section
+
+    def _show_character_table(self, on):
+        self.character_table.setVisible(on)
+        self.table_toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.main_window.settings.setValue('character_table', on)
+
+    def _fill_character_table(self, name):
+        """Rows: irreps; columns: classes in textbook order, then the functions."""
+        self._table_group = name
+        self.table_toggle.setText(f'CHARACTER TABLE  {name}')
+        headers, rows = pg.character_table_rows(name)
+        ops = pg.standard_operations(name)
+        table = self.character_table
+        table.clear()
+        table.setColumnCount(len(headers) + 1)
+        table.setRowCount(len(rows))
+        table.setHorizontalHeaderLabels(headers + ['functions'])
+        for column, (_, members) in enumerate(pg.labelled_classes(name)):
+            table.horizontalHeaderItem(column).setToolTip(
+                '\n'.join(pg.describe_operation(ops[i]) for i in members))
+        table.setVerticalHeaderLabels([label for label, _, _ in rows])
+        for row, (_, characters, functions) in enumerate(rows):
+            for column, value in enumerate(characters):
+                text = f'{round(value):d}' if abs(value - round(value)) < 1e-6 else f'{value:.3f}'
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, column, item)
+            table.setItem(row, len(characters), QTableWidgetItem(functions))
+        table.resizeColumnsToContents()
+        table.horizontalHeader().setStretchLastSection(True)
+        height = (table.horizontalHeader().height() + table.verticalHeader().length()
+                  + 2 * table.frameWidth() + 2)
+        table.setFixedHeight(min(height, self.MAX_CHARACTER_TABLE_HEIGHT))
+
+    def _expand_all_box(self):
+        self.expand_all = QCheckBox('expand all')
+        self.expand_all.setToolTip('Show the symmetry images under each orbit')
+        self.expand_all.toggled.connect(self._expand_all)
+        return self.expand_all
+
+    def _expand_all(self, on):
+        self.tree.expandAll() if on else self.tree.collapseAll()
+
+    def _atom_tree(self):
+        """One row per orbit (its unique atom, ×n), the images folded underneath."""
+        self.tree = QTreeWidget(columnCount=len(COLUMNS))
+        self.tree.setHeaderLabels(COLUMNS)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tree.itemDoubleClicked.connect(self._edit)
+        self.tree.setIndentation(14)
+        self.tree.setUniformRowHeights(True)
+        header = self.tree.header()
+        for k in range(len(COLUMNS) - 1):
+            header.setSectionResizeMode(k, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(len(COLUMNS) - 1, QHeaderView.Stretch)
+        header.setStretchLastSection(True)
+        self.tree.itemChanged.connect(self._cell_edited)
+        self.tree.itemSelectionChanged.connect(self._tree_selection_changed)
+        self.tree.itemExpanded.connect(lambda item: self._expanded.add(item.data(0, ATOM)))
+        self.tree.itemCollapsed.connect(lambda item: self._expanded.discard(item.data(0, ATOM)))
+        return self.tree
+
+    # ---------------------------------------------------------------- refresh
+    def refresh(self):
+        molecule, result = self.molecule, self.molecule.analysis()
+        locked = bool(molecule.locked_group)
+        self._updating = True
+        self.group_label.setText(group_html(result.description_group))
+        details = f'electronic group {group_html(result.electronic_group)}'
+        if molecule.electronic_group:
+            details += f' (forced: {group_html(molecule.electronic_group)})'
+        if result.description_group != result.highest_description_group:
+            highest = group_html(result.highest_description_group)
+            details += f' · highest description group {highest}'
+        order = len(result.operations) if result.operations is not None else 1
+        details += (f'<br>order {order} · {len(molecule.atoms)} atoms · '
+                    f'{len(result.unique)} unique')
+        if not result.valid:
+            error = self.main_window.theme.error
+            details += f'<br><span style="color:{error}">{result.message}</span>'
+        self.details.setText(details)
+        if molecule.displacing:
+            reference = group_html(molecule.reference_group)
+            self.lock_badge.setText(f'DISPLACED FROM {reference}')
+        else:
+            self.lock_badge.setText('🔒 LOCKED' if locked else '')
+        self._fill_group_box(result)
+        self.frame_button.setEnabled(not locked and result.frame_count > 1)
+        if result.description_group != self._table_group:
+            self._fill_character_table(result.description_group)
+        self._fill_tree(result)
+        group, block = molecule.unique_atom_block()
+        self.qray_block.setPlainText(write_qray(group, block, self.digits,
+                                                electronic_group=molecule.electronic_group))
+        self._updating = False
+
+    def _fill_group_box(self, result):
+        """The group menu: the subgroups that fit (describe in), then in build
+        mode every group by family, as fly-outs (force)."""
+        menu, molecule = self.group_menu, self.molecule
+        menu.clear()
+        self.group_button.setText(f'{result.description_group}  ▾')
+        fitting = list(result.group_choices)
+        self._menu_caption(menu, 'FITS THIS GEOMETRY')
+        for name in fitting:
+            self._group_action(menu, name, current=name == result.description_group)
+        if molecule.displacing:
+            return
+        menu.addSeparator()
+        self._menu_caption(menu, 'FORCE INTO')
+        for family, names in pg.group_families().items():
+            sub = menu.addMenu(family)
+            for name in names:
+                self._group_action(sub, name, current=name == result.description_group,
+                                   fits=name in fitting)
+
+    @staticmethod
+    def _menu_caption(menu, text):
+        label = QLabel(text, objectName='caption')
+        label.setContentsMargins(12, 4, 12, 2)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(label)
+        menu.addAction(action)
+
+    def _group_action(self, menu, name, current=False, fits=False):
+        action = menu.addAction(name + ('   ✓ fits' if fits and not current else ''))
+        action.setData(name)
+        action.setCheckable(True)
+        action.setChecked(current)
+        action.triggered.connect(lambda _=False, n=name: self.main_window.choose_group(n))
+        return action
+
+    def _orbits(self, result):
+        """[(unique atom, images)] in atom order.  In displacement mode the
+        orbits are the reference's, so that each has one irrep drop-down."""
+        if self.molecule.displacing:
+            reference = self.molecule.reference_analysis()
+            orbit, unique = reference.orbit, reference.unique
+        else:
+            orbit, unique = result.orbit, result.unique
+        if orbit is None:
+            return [(i, []) for i in range(len(self.molecule.atoms))]
+        groups = []
+        for u in sorted(unique, key=lambda i: orbit[i]):
+            images = [int(j) for j in np.where(orbit == orbit[u])[0] if j != u]
+            groups.append((int(u), images))
+        return sorted(groups)
+
+    def _fill_tree(self, result):
+        atoms, theme, tree = self.molecule.atoms, self.main_window.theme, self.tree
+        self._updating = True
+        tree.clear()
+        mono, muted = QFont('DejaVu Sans Mono', 10), QColor(theme.muted)
+        self._items = {}
+
+        def row(i, parent, unique, count):
+            number = f'{i + 1}' + (f'  ×{count}' if count > 1 else '')
+            cells = [number, atoms[i].label,
+                     *(f'{v + 0.0 if abs(v) >= 5e-6 else 0.0:.5f}' for v in atoms[i].position),
+                     result.site_group[i] if result.site_group else '',
+                     result.orbit_irreps[i] if result.orbit_irreps else '']
+            item = QTreeWidgetItem(parent, cells)
+            item.setData(0, ATOM, i)
+            item.setToolTip(len(cells) - 1, cells[-1])        # long Γ are elided
+            item.setFlags(item.flags() | Qt.ItemIsEditable)
+            for column in range(len(cells)):
+                if column in COORDINATE_COLUMNS:
+                    item.setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
+                    item.setFont(column, mono)
+                if unique:
+                    font = item.font(column)
+                    font.setBold(True)
+                    item.setFont(column, font)
+                else:
+                    item.setForeground(column, muted)
+            self._items[i] = item
+            return item
+
+        for u, images in self._orbits(result):
+            top = row(u, tree, True, 1 + len(images))
+            for j in images:
+                row(j, top, False, 1)
+            top.setExpanded(self.expand_all.isChecked() or u in self._expanded)
+        if self.molecule.displacing:
+            self._irrep_boxes()
+        self.show_selection(self.main_window.canvas.selection)
+
+    def _irrep_boxes(self):
+        """Displacement mode: on each orbit's row a drop-down of the irreps its
+        displacements contain; the images show the choice."""
+        molecule = self.molecule
+        reference = molecule.reference_analysis()
+        column = len(COLUMNS) - 1
+        for i, item in self._items.items():
+            k = int(reference.orbit[i])
+            chosen = molecule.chosen_irrep(k)
+            if item.parent() is not None:
+                item.setText(column, f'in {chosen or "—"}')
+                continue
+            box = QComboBox()
+            labels = molecule.orbit_irrep_labels(k)
+            box.addItems(labels)
+            box.setToolTip(f'{reference.orbit_irreps[i]} ({molecule.reference_group}): with the '
+                           'lock on, the orbit moves only in the chosen irrep')
+            if chosen in labels:
+                box.setCurrentIndex(labels.index(chosen))
+            else:
+                box.setCurrentIndex(-1)
+                box.setPlaceholderText('fixed')
+            box.activated.connect(
+                lambda index, k=k, b=box: self.molecule.set_irrep(k, b.itemText(index)))
+            item.setText(column, '')
+            self.tree.setItemWidget(item, column, box)
+
+    # -------------------------------------------------------------- selection
+    def show_selection(self, indices):
+        was_updating, self._updating = self._updating, True
+        self.tree.clearSelection()
+        for i in indices:
+            if i in self._items:
+                self._items[i].setSelected(True)
+        if indices and indices[0] in self._items:
+            self.tree.scrollToItem(self._items[indices[0]])
+        self._updating = was_updating
+
+    def _tree_selection_changed(self):
+        if not self._updating:
+            atoms = [item.data(0, ATOM) for item in self.tree.selectedItems()]
+            self.main_window.canvas.set_selection(atoms, emit=False)
+
+    def _edit(self, item, column):
+        """Double click: only the label and the coordinates are editable."""
+        if column in EDITABLE_COLUMNS:
+            self.tree.editItem(item, column)
+
+    def _cell_edited(self, item, column):
+        if self._updating:
+            return
+        i, text = item.data(0, ATOM), item.text(column)
+        try:
+            if column == 1:
+                self.molecule.set_label(i, *parse_label(text))
+            elif column in COORDINATE_COLUMNS:
+                position = self.molecule.atoms[i].position.copy()
+                position[column - 2] = float(text)
+                self.molecule.push_undo()
+                self.molecule.move_atom(i, position)
+        except ValueError as ex:
+            self.main_window.statusBar().showMessage(str(ex), 4000)
+            QTimer.singleShot(0, self.refresh)
+

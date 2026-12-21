@@ -1,0 +1,370 @@
+"""Main window: toolbar on top, the view on the left, the panel on the right."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QSizePolicy,
+    QSplitter,
+    QToolBar,
+    QToolButton,
+    QWidget,
+)
+
+from .canvas import Canvas
+from .elements import Atom
+from .io import read_qray, read_xyz, scan_block, write_xyz
+from .molecule import Molecule
+from .panel import Panel
+from .presets import PRESETS
+from .theme import DARK, THEMES, palette, stylesheet, system_theme
+
+BRUSH_LABELS = ['H', 'C', 'N', 'O', 'F', 'H(2)', 'H*', 'B', 'Si', 'P', 'S', 'Cl', 'Br', 'I',
+                'Li', 'Na', 'Fe', 'Cu']
+TOOLS = {   # key: (text, tooltip, shortcut)
+    'rotate': ('⟲ View', 'Rotate, pan and zoom the view', 'R'),
+    'move': ('✥ Move', 'Select and drag atoms', 'M'),
+    'draw': ('✎ Draw', 'Place atoms and bonded atoms', 'B'),
+    'erase': ('⌫ Erase', 'Delete atoms', 'E'),
+}
+IMAGE_STYLES = {   # canvas.show['images']: menu text
+    'faded': 'Images faded',
+    'translucent': 'Images translucent',
+    'same': 'Images in full colour (for figures)',
+}
+VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
+    'planes': ('Mirror planes σ', 'P'),
+    'axes': ('Rotation axes Cₙ', 'A'),
+    'inversion': ('Inversion centre i', 'I'),
+    'numbers': ('Atom numbers', 'N'),
+}
+EXPORT_FILTERS = {   # file dialog filter: format
+    'Qray geometry block (*.inp *.in *.txt)': 'qray',
+    'xyz, all atoms (*.xyz)': 'xyz',
+}
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Ocellus: molecule builder for symmetry-unique atoms')
+        self.settings = QSettings('ocellus', 'ocellus')
+        self.theme = THEMES.get(self.settings.value('theme'), system_theme())
+        self.ui_scale = float(self.settings.value('text_scale', 1.0))
+        self.molecule = Molecule()
+        self.canvas = Canvas(self.molecule)
+        self.panel = Panel(self)
+        splitter = QSplitter()
+        splitter.addWidget(self.canvas)
+        splitter.addWidget(self.panel)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([760, 560])
+        self.setCentralWidget(splitter)
+        self._build_toolbar()
+        self.apply_theme(self.theme)
+        self.molecule.listeners.append(self._molecule_changed)
+        self.canvas.selectionChanged.connect(self.panel.show_selection)
+        self._refresh_timer = QTimer(singleShot=True, interval=40)   # coalesces edits
+        self._refresh_timer.timeout.connect(self.panel.refresh)
+        self.resize(1360, 820)
+        self.load_preset('CH3D (C3v ⊂ Td)')
+
+    TEXT_SCALES = (0.7, 2.0)
+
+    def scale_text(self, factor):
+        """Ctrl +/-: all text and the canvas labels; None resets."""
+        scale = 1.0 if factor is None else self.ui_scale * factor
+        self.ui_scale = float(np.clip(scale, *self.TEXT_SCALES))
+        self.settings.setValue('text_scale', self.ui_scale)
+        self.apply_theme(self.theme)
+
+    def apply_theme(self, theme):
+        self.theme = theme
+        QApplication.instance().setPalette(palette(theme))
+        self.setStyleSheet(stylesheet(theme, self.ui_scale))
+        self.canvas.ui_scale = self.ui_scale
+        self.canvas.set_theme(theme)
+        self.panel.refresh()
+
+    def _toggle_dark(self, on):
+        theme = DARK if on else THEMES['light']
+        self.settings.setValue('theme', theme.name)
+        self.apply_theme(theme)
+
+    # ---------------------------------------------------------------- toolbar
+    def _action(self, toolbar, text, tooltip, slot=None, checkable=False, shortcut=None,
+                checked=False):
+        action = QAction(text, self, checkable=checkable, checked=checked)
+        action.setToolTip(tooltip + (f'  [{shortcut}]' if shortcut else ''))
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        if slot:
+            (action.toggled if checkable else action.triggered).connect(slot)
+        toolbar.addAction(action)
+        return action
+
+    def _build_toolbar(self):
+        bar = QToolBar('tools', movable=False)
+        self.addToolBar(Qt.TopToolBarArea, bar)
+        tool_group = QActionGroup(self, exclusive=True)
+        self.tool_actions = {}
+        for key, (text, tooltip, shortcut) in TOOLS.items():
+            action = self._action(bar, text, tooltip, checkable=True, shortcut=shortcut,
+                                  checked=key == 'rotate')
+            action.toggled.connect(lambda on, k=key: on and self.canvas.set_tool(k))
+            tool_group.addAction(action)
+            self.tool_actions[key] = action
+        self.brush_box = QComboBox(editable=True, fixedWidth=96)
+        self.brush_box.addItems(BRUSH_LABELS)
+        self.brush_box.setCurrentText('C')
+        self.brush_box.setToolTip('Atom to draw: C, N, H(2) or D, ghost H*')
+        self.brush_box.currentTextChanged.connect(self._set_brush)
+        bar.addWidget(self.brush_box)
+        bar.addSeparator()
+        self.lock_action = self._action(
+            bar, '🔒 Lock', 'Build: edit the unique atoms, images follow. '
+            'Displace: an atom moves with its orbit, inside its irrep', self._lock,
+            checkable=True, shortcut='L')
+        self.displace_action = self._action(
+            bar, '⇢ Displace', 'Displacement mode: fix this geometry as the reference and '
+            'displace atoms; leaving restores the reference', self._displace, checkable=True,
+            shortcut='D')
+        bar.addSeparator()
+        bar.addWidget(self._view_button())
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        examples = QToolButton(text='Examples ▾', popupMode=QToolButton.InstantPopup)
+        menu = QMenu(examples)
+        for name in PRESETS:
+            menu.addAction(name, lambda n=name: self.load_preset(n))
+        examples.setMenu(menu)
+        bar.addWidget(examples)
+        self._action(bar, 'New', 'Start an empty molecule', self.new_molecule, shortcut='Ctrl+N')
+        self._action(bar, 'Open', 'Open an xyz file or a Qray input', self.open_file,
+                     shortcut='Ctrl+O')
+        bar.addWidget(self._export_button())
+        # window-wide keys; text fields keep theirs (Qt gives them precedence)
+        for text, shortcuts, slot in (
+                ('Undo', ['Ctrl+Z'], self.molecule.undo),
+                ('Redo', ['Ctrl+Shift+Z', 'Ctrl+Y'], self.molecule.redo),
+                ('Select all', ['Ctrl+A'], self.canvas.select_all),
+                ('Delete', ['Delete', 'Backspace'], self.canvas.delete_hovered_or_selected)):
+            action = QAction(text, self)
+            action.setShortcuts([QKeySequence(k) for k in shortcuts])
+            action.triggered.connect(slot)
+            self.addAction(action)
+
+    def _menu_action(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
+        action = menu.addAction(text)
+        action.setCheckable(checkable)
+        action.setChecked(checked)
+        (action.toggled if checkable else action.triggered).connect(slot)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+            self.addAction(action)          # the shortcut works with the menu closed
+        return action
+
+    def _view_button(self):
+        button = QToolButton(text='View ▾', popupMode=QToolButton.InstantPopup)
+        menu = QMenu(button)
+        styles = QActionGroup(self, exclusive=True)
+        style = self.settings.value('images', 'faded')
+        style = style if style in IMAGE_STYLES else 'faded'
+        self.canvas.show['images'] = style
+        for key, text in IMAGE_STYLES.items():
+            styles.addAction(self._menu_action(
+                menu, text, lambda on, k=key: on and self._set_image_style(k),
+                checkable=True, checked=key == style))
+        menu.addSeparator()
+        for key, (text, shortcut) in VIEW_TOGGLES.items():
+            self._menu_action(menu, text, lambda on, k=key: self._toggle_view(k, on), shortcut,
+                              checkable=True)
+        menu.addSeparator()
+        self._menu_action(menu, 'Fit the molecule', self.canvas.fit, 'F')
+        self._menu_action(menu, 'Dark mode', self._toggle_dark, 'Ctrl+D', checkable=True,
+                          checked=self.theme is DARK)
+        menu.addSeparator()
+        larger = self._menu_action(menu, 'Larger text', lambda: self.scale_text(1.1), 'Ctrl++')
+        larger.setShortcuts([QKeySequence('Ctrl++'), QKeySequence('Ctrl+=')])
+        self._menu_action(menu, 'Smaller text', lambda: self.scale_text(1 / 1.1), 'Ctrl+-')
+        self._menu_action(menu, 'Normal text size', lambda: self.scale_text(None), 'Ctrl+0')
+        button.setMenu(menu)
+        return button
+
+    def _set_image_style(self, style):
+        self.canvas.show['images'] = style
+        self.settings.setValue('images', style)
+        self.canvas.update()
+
+    def _export_button(self):
+        button = QToolButton(text='Export ▾', popupMode=QToolButton.InstantPopup)
+        menu = QMenu(button)
+        self._menu_action(menu, 'Export…  (Qray block or xyz)', self.export, 'Ctrl+E')
+        self._menu_action(menu, 'Scan: reference + direction (along)…',
+                          lambda: self.save_scan('along'))
+        self._menu_action(menu, 'Scan: reference + end point (towards)…',
+                          lambda: self.save_scan('towards'))
+        save = QAction(self, shortcut=QKeySequence('Ctrl+S'))
+        save.triggered.connect(self.export)
+        self.addAction(save)
+        self.scan_actions = menu.actions()[1:]
+        menu.aboutToShow.connect(self._enable_scan_export)
+        button.setMenu(menu)
+        return button
+
+    def _enable_scan_export(self):
+        molecule = self.molecule
+        moved = molecule.displacing and np.abs(molecule.displacement).max() > 1e-6
+        for action in self.scan_actions:
+            action.setEnabled(bool(moved))
+            action.setToolTip('' if moved else 'Displace atoms in displacement mode first')
+
+    # ------------------------------------------------------------------ slots
+    def _molecule_changed(self, reanalysed):
+        self.canvas.update()
+        if reanalysed:
+            self._refresh_timer.start()
+        molecule = self.molecule
+        for action, on in ((self.lock_action, molecule.irrep_lock if molecule.displacing
+                            else bool(molecule.locked_group)),
+                           (self.displace_action, molecule.displacing)):
+            action.blockSignals(True)
+            action.setChecked(on)
+            action.blockSignals(False)
+
+    def _set_brush(self, text):
+        try:
+            self.canvas.brush = Atom.from_label(text, [0, 0, 0])
+        except ValueError:
+            return               # still typing
+        self.tool_actions['draw'].setChecked(True)
+
+    def _toggle_view(self, key, on):
+        self.canvas.show[key] = on
+        self.canvas.update()
+
+    def _displace(self, on):
+        if not on:
+            self.molecule.leave_displacement()
+        elif not self.molecule.enter_displacement():
+            self.statusBar().showMessage('displacement mode needs atoms that fit their group',
+                                         4000)
+            self.displace_action.setChecked(False)
+            return
+        else:
+            self.tool_actions['move'].setChecked(True)
+        self.canvas.update()
+
+    def choose_group(self, name):
+        """The group list: describe in a subgroup, or force a group (build mode)."""
+        moved = self.molecule.choose_group(name)
+        if moved is None:
+            self.statusBar().showMessage(f'cannot force {name}: the atoms are too far from it',
+                                         5000)
+            self.panel.refresh()
+        elif moved > 1e-6:
+            self.statusBar().showMessage(f'forced {name}: atoms moved up to {moved:.3f} Å', 6000)
+            self.canvas.fit()
+
+    def _lock(self, on):
+        if not self.molecule.lock(on):
+            self.statusBar().showMessage('cannot lock: the geometry does not fit the group', 4000)
+            self.lock_action.setChecked(False)
+        self.canvas.fit()
+
+    def _show_new_molecule(self):
+        self.canvas.set_selection([])
+        self.canvas.fit()
+        self.panel.refresh()
+
+    def load_preset(self, name):
+        self.molecule.set_atoms(PRESETS[name]())
+        self._show_new_molecule()
+
+    def new_molecule(self):
+        self.molecule.set_atoms([])
+        self._show_new_molecule()
+
+    def open_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Open', '',
+                                              'Molecules (*.xyz *.inp *.in *.qray *.txt);;All (*)')
+        if path:
+            self.load_path(path)
+
+    def load_path(self, path):
+        try:
+            text = Path(path).read_text()
+            if re.search(r'\bgeometry\s*[{(]', text, re.I):
+                geo = read_qray(text, base_dir=Path(path).parent)
+                self.molecule.set_atoms(geo.atoms, locked_group=geo.group,
+                                        electronic_group=geo.electronic_group)
+            else:
+                self.molecule.set_atoms(read_xyz(text))
+        except (OSError, ValueError) as ex:
+            QMessageBox.warning(self, 'Open', f'Could not read {path}:\n{ex}')
+            return
+        self._show_new_molecule()
+
+    def export(self):
+        """One dialog; the file type picks the format (the extension, else the filter)."""
+        path, chosen = QFileDialog.getSaveFileName(self, 'Export', 'geometry.inp',
+                                                   ';;'.join(EXPORT_FILTERS))
+        if not path:
+            return
+        path = Path(path)
+        kind = 'xyz' if path.suffix.lower() == '.xyz' else EXPORT_FILTERS.get(chosen, 'qray')
+        if kind == 'xyz':
+            path = path.with_suffix('.xyz')
+            group = self.molecule.analysis().description_group
+            path.write_text(write_xyz(self.molecule.atoms, f'description group {group}'))
+        else:
+            path.write_text(self.panel.qray_block.toPlainText())
+        self.statusBar().showMessage(f'wrote {path.name}', 4000)
+
+    def save_scan(self, kind):
+        """Write <name>.inp with a Qray scan block, <name>-at.xyz (the reference)
+        and <name>-along.xyz (the displacement) or <name>-towards.xyz (the end
+        point), all in the highest group the reference and the displaced
+        geometry share, with the same atoms in the same order."""
+        path, _ = QFileDialog.getSaveFileName(self, 'Export the scan', 'scan.inp',
+                                              'Qray input (*.inp *.in *.txt)')
+        if not path:
+            return
+        path = Path(path)
+        group, labels, reference, d = self.molecule.scan_files()
+        stem = path.with_suffix('')
+        at, direction = Path(f'{stem}-at.xyz'), Path(f'{stem}-{kind}.xyz')
+        second = d if kind == 'along' else reference + d
+        atoms = [Atom.from_label(label, x) for label, x in zip(labels, reference)]
+        at.write_text(write_xyz(atoms, f'reference geometry, {group} (shared with the scan)'))
+        what = 'displacement vector (Å)' if kind == 'along' else 'end point'
+        direction.write_text(write_xyz([a.moved_to(x) for a, x in zip(atoms, second)],
+                                       f'{what}, same atoms and order as {at.name}'))
+        path.write_text(scan_block(at.name, kind, direction.name, d))
+        self.statusBar().showMessage(f'wrote {path.name}, {at.name}, {direction.name}', 6000)
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName('Ocellus')
+    window = MainWindow()
+    if len(sys.argv) > 1:
+        window.load_path(sys.argv[1])
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

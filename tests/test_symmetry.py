@@ -1,0 +1,115 @@
+"""Groups, sites and orbit irreps of the examples, and locked editing."""
+import numpy as np
+import pytest
+
+from ocellus import presets
+from ocellus.analysis import analyze, standard_coordinates
+from ocellus.io import read_qray, write_qray
+from ocellus.molecule import Molecule
+
+
+def in_random_frame(atoms, seed=3):
+    """Detection must not depend on the input frame: rotate and shift."""
+    rng = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    return [a.moved_to(q @ a.position + [1.3, -0.4, 2.2]) for a in atoms]
+
+
+def run(atoms, tol=0.05, chosen_group=None):
+    atoms = in_random_frame(atoms)
+    return atoms, analyze(atoms, tol=tol, chosen_group=chosen_group)
+
+
+@pytest.mark.parametrize('make,electronic,description', [
+    (presets.water, 'C2v', 'C2v'),
+    (presets.ammonia, 'C3v', 'C3v'),
+    (presets.methane, 'Td', 'Td'),
+    (presets.ch3d, 'Td', 'C3v'),
+    (presets.ethane, 'D3d', 'D3d'),
+    (presets.benzene, 'D6h', 'D6h'),
+    (presets.sf6, 'Oh', 'Oh'),
+    (presets.co2, 'D∞h', 'D2h'),
+])
+def test_groups(make, electronic, description):
+    _, result = run(make())
+    assert result.electronic_group == electronic
+    assert result.description_group == description
+    assert result.valid
+
+
+def test_ch3d_sites_and_irreps():
+    atoms, result = run(presets.ch3d())
+    assert result.site_group[:3] == ['C3v', 'C3v', 'Cs']
+    # displacements (Cotton): C and D on the axis A1 + E each, the H3 orbit 2A1 + A2 + 3E
+    assert result.orbit_irreps[:3] == ['A1 + E', 'A1 + E', '2A1 + A2 + 3E']
+    assert len(result.unique) == 3
+    coords = standard_coordinates([a.position for a in atoms], result)
+    h_rep = next(i for i in result.unique if result.orbit[i] == result.orbit[2])
+    # the H representative lies in the xz plane (σv = xz), x > 0; D is on z
+    assert abs(coords[h_rep][1]) < 1e-6 and coords[h_rep][0] > 0
+    assert abs(coords[1][2]) > 1.0
+
+
+def test_subgroup_choice():
+    _, result = run(presets.benzene(), chosen_group='D2h')
+    assert result.description_group == 'D2h'
+    assert 'C2v' in result.group_choices and 'C6v' in result.group_choices
+    sizes = sorted(np.sum(result.orbit == k) for k in set(result.orbit))
+    assert sizes == [2, 2, 4, 4]
+
+
+def test_water_irreps():
+    _, result = run(presets.water())
+    # O: x, y, z = A1 + B1 + B2; the H pair: 2A1 + A2 + 2B2 + B1 (molecule in yz) or with
+    # B1 and B2 swapped (molecule in xz)
+    assert result.orbit_irreps[0] == 'A1 + B1 + B2'
+    assert result.orbit_irreps[1] in ('2A1 + A2 + B1 + 2B2', '2A1 + A2 + 2B1 + B2')
+
+
+CH3D = """geometry {
+  group C3v
+  C      0        0   0
+  H(2)   0        0   1.09
+  H      1.0277   0  -0.3633
+}
+"""
+
+
+def test_locked_editing_moves_whole_orbits():
+    geo = read_qray(CH3D)
+    m = Molecule()
+    m.set_atoms(geo.atoms, locked_group=geo.group)
+    assert len(m.atoms) == 5
+    result = m.analysis()
+    assert result.electronic_group == 'Td' and result.description_group == 'C3v'
+    text = write_qray(*m.unique_atom_block())
+    assert 'H(2)' in text and '1.0277' in text and 'group C3v' in text
+    m.move_atom(3, m.atoms[3].position * 1.1)      # one H image moves all three
+    assert len(m.atoms) == 5
+    d = next(k for k, a in enumerate(m.atoms) if a.isotope == 2)
+    m.move_atom(d, m.atoms[d].position + [0.05, 0, 0])    # D snaps back onto the axis
+    assert len(m.atoms) == 5
+    m.move_atom(d, m.atoms[d].position + [0.6, 0, 0])     # D leaves the axis: three D
+    assert len(m.atoms) == 7
+    m.lock(False)
+    free = Molecule()
+    free.set_atoms(m.atoms)
+    assert free.analysis().description_group == 'C3v'
+
+
+def test_undo_redo():
+    m = Molecule()
+    m.set_atoms(presets.water())
+    m.delete([1])
+    assert len(m.atoms) == 2
+    m.undo()
+    assert len(m.atoms) == 3
+    m.redo()
+    assert len(m.atoms) == 2
+
+
+def test_free_mode_export():
+    m = Molecule()
+    m.set_atoms(in_random_frame(presets.ch3d()))
+    text = write_qray(*m.unique_atom_block(), digits=4)
+    assert 'group C3v' in text and '1.0277' in text and '-0.3633' in text

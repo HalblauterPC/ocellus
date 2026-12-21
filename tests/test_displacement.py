@@ -1,0 +1,233 @@
+"""Build mode (forcing groups, snapping) and displacement mode.
+
+Oracles: kernels of the irreps derived by hand from the character tables, and
+the group the detection finds against the operations that leave the
+displacement invariant (linear algebra, no detection)."""
+import numpy as np
+import pytest
+
+from ocellus import displacement as disp
+from ocellus import pointgroups as pg
+from ocellus import presets
+from ocellus.elements import Atom
+from ocellus.molecule import Molecule
+
+
+def molecule(atoms, lock=False):
+    m = Molecule()
+    m.set_atoms(atoms)
+    if lock:
+        assert m.lock(True)
+    return m
+
+
+def orbit_of(m, element):
+    result = m.reference_analysis()
+    i = next(i for i, a in enumerate(m.atoms) if a.element == element)
+    return int(result.orbit[i]), i
+
+
+# --------------------------------------------------------------- build mode
+def test_force_higher_group_on_distorted_methane():
+    rng = np.random.default_rng(3)
+    atoms = presets.methane()
+    for a in atoms:
+        a.position = a.position + rng.normal(0, 0.03, 3)
+    m = molecule(atoms)
+    m.set_tolerance(0.01)
+    assert m.analysis().description_group != 'Td'
+    moved = m.choose_group('Td')
+    assert moved is not None and 0.01 < moved < 0.15
+    assert m.locked_group == 'Td' and m.analysis().description_group == 'Td'
+    assert len(m.atoms) == 5
+
+
+def test_force_impossible_group_fails():
+    m = molecule(presets.water())
+    assert m.force_group('Oh') is None
+    assert m.locked_group is None
+
+
+def test_empty_molecule_takes_any_group():
+    m = molecule([])
+    assert m.choose_group('Oh') == 0.0 and m.locked_group == 'Oh'
+    m.add_atom(Atom('H', None, [0.3, 0.7, 1.9]))           # general point: 48 images
+    assert len(m.atoms) == 48
+    m.delete(range(len(m.atoms)))
+    on_axis = m.snap_to_element([0.05, -0.04, 1.5])         # nearest: the C4 axis z
+    assert np.allclose(on_axis, [0, 0, 1.5])
+    m.add_atom(Atom('H', None, on_axis))
+    assert len(m.atoms) == 6
+    m.delete(range(len(m.atoms)))
+    on_c3 = m.snap_to_element([1.02, 0.98, 1.0])            # nearest: a C3 axis
+    m.add_atom(Atom('H', None, on_c3))
+    assert len(m.atoms) == 8
+
+
+def test_preview_is_the_orbit():
+    m = molecule([])
+    m.choose_group('C3v')
+    assert len(m.preview([1.0, 0.3, 0.2])) == 6       # general point
+    assert len(m.preview([1.0, 0.0, 0.2])) == 3       # on σv = xz
+
+
+def test_ctrl_move_keeps_the_atom_on_its_plane():
+    m = molecule(presets.ch3d(), lock=True)
+    h = next(i for i, a in enumerate(m.atoms) if a.label == 'H')
+    before = len(m.atoms)
+    i = m.move_atom(h, m.atoms[h].position + [0.2, 0.3, 0.1], on_element=True)
+    assert len(m.atoms) == before                         # still on its σv
+    moved = m.move_atom(i, m.atoms[i].position + [0.0, 0.4, 0.0])
+    assert len(m.atoms) == before + 3 and moved is not None   # off the plane: 6 H
+
+
+# --------------------------------------------------------- displacement mode
+@pytest.mark.parametrize('preset, element, irrep, expected', [
+    # kernels (Cotton): C2v: B2 keeps the molecular plane; Td: ker E = D2.  Irreps that
+    # are rotations of the whole molecule (water A2, B1; methane T1) are left out: they
+    # give a rotated copy of the reference.
+    ('water', 'H', 'A1', 'C2v'), ('water', 'H', 'B2', 'Cs'),
+    ('methane', 'H', 'A1', 'Td'), ('methane', 'H', 'E', 'D2')])
+def test_irrep_displacements_lower_to_the_kernel(preset, element, irrep, expected):
+    m = molecule(getattr(presets, preset)(), lock=True)
+    assert m.enter_displacement() and m.irrep_lock
+    k, i = orbit_of(m, element)
+    m.set_irrep(k, irrep)
+    rng = np.random.default_rng(1)
+    for _ in range(3):
+        m.move_atom(i, m.atoms[i].position + rng.normal(0, 0.1, 3))
+    assert np.abs(m.displacement).max() > 1e-3
+    assert m.analysis().description_group == expected
+    assert len(m.atoms) == len(getattr(presets, preset)())
+
+
+def test_methane_carbon_along_t2():
+    """C alone can only move in T2.  Along a C3 axis the group drops to C3v,
+    along a C2 axis to C2v (the axis and the two σd containing it)."""
+    m = molecule(presets.methane(), lock=True)
+    m.enter_displacement()
+    k, c = orbit_of(m, 'C')
+    assert m.orbit_irrep_labels(k) == ['T2'] and m.chosen_irrep(k) is None
+    m.move_atom(c, [0.2, 0.1, 0.0])                      # no A1: the lock holds it
+    assert np.allclose(m.displacement, 0)
+    m.set_irrep(k, 'T2')
+    h = m.atoms[1].position
+    m.move_atom(c, 0.1 * pg.unit(h))
+    assert m.analysis().description_group == 'C3v'
+    c2 = pg.unit(m.atoms[1].position + m.atoms[2].position)
+    m.move_atom(c, 0.1 * c2)
+    assert m.analysis().description_group == 'C2v'
+
+
+def rigid_motions(positions):
+    """Orthonormal columns: translations and infinitesimal rotations."""
+    x = positions - positions.mean(0)
+    columns = [np.tile(e, len(x)) for e in np.eye(3)]
+    columns += [np.cross(e, x).ravel() for e in np.eye(3)]
+    q, r = np.linalg.qr(np.array(columns).T)
+    return q[:, np.abs(np.diag(r)) > 1e-8]
+
+
+@pytest.mark.parametrize('preset', ['water', 'ammonia', 'methane', 'benzene', 'sf6'])
+def test_random_irrep_displacement_matches_its_stabiliser(preset):
+    """For an internal displacement (rigid motions projected out), the group
+    detection finds exactly the operations that leave it invariant."""
+    m = molecule(getattr(presets, preset)())
+    m.enter_displacement()
+    result = m.reference_analysis()
+    reference = m.positions.copy()
+    rigid = rigid_motions(reference)
+    rng = np.random.default_rng(7)
+    checked = 0
+    for k in set(result.orbit.tolist()):
+        members = m.orbit_members(k)
+        for label in m.orbit_irrep_labels(k):
+            basis = m._orbit_basis(k, label)
+            d = np.zeros_like(reference)
+            d[members] = (basis @ rng.normal(size=basis.shape[1])).reshape(-1, 3)
+            d = (d.ravel() - rigid @ (rigid.T @ d.ravel())).reshape(-1, 3)
+            if np.abs(d).max() < 1e-6:
+                continue
+            d *= 0.05 / np.abs(d).max()
+            for atom, x in zip(m.atoms, reference + d):
+                atom.position = x
+            m.changed()
+            invariant = disp.common_operations(result.operations, result.perms, d)
+            assert len(m.analysis().operations) == len(invariant), (preset, k, label)
+            checked += 1
+    assert checked
+
+
+@pytest.mark.parametrize('preset', ['water', 'ammonia', 'methane', 'ch3d', 'benzene', 'sf6'])
+def test_irrep_subspaces_add_up(preset):
+    """Basis ranks (eigenvalues of the projectors) against the multiplicities
+    (character inner products): Σ = 3 per atom."""
+    m = molecule(getattr(presets, preset)())
+    m.enter_displacement()
+    result = m.reference_analysis()
+    table = {i.label: i for i in pg.character_table(result.description_group)}
+    for k in set(result.orbit.tolist()):
+        members = m.orbit_members(k)
+        chi = disp.characters(result.operations, result.perms, members)
+        total = 0
+        for label in m.orbit_irrep_labels(k):
+            irrep = table[label]
+            rank = m._orbit_basis(k, label).shape[1]
+            multiplicity = np.dot(chi, irrep.characters) / np.dot(irrep.characters,
+                                                                  irrep.characters)
+            assert rank == round(multiplicity * irrep.dimension)
+            total += rank
+        assert total == 3 * len(members)
+
+
+def test_free_moves_lower_step_by_step_and_leaving_restores():
+    m = molecule(presets.ammonia())
+    m.enter_displacement()
+    m.lock(False)
+    reference = m.positions.copy()
+    h = 1
+    assert m.analysis().description_group == 'C3v'
+    n = m.positions[0]
+    m.move_atom(h, m.atoms[h].position + 0.1 * pg.unit(m.atoms[h].position - n))
+    assert m.analysis().description_group == 'Cs'          # stretch one N-H
+    m.move_atom(2, m.atoms[2].position + [0.05, 0.07, -0.02])
+    assert m.analysis().description_group == 'C1'
+    assert m.add_atom(Atom('H')) is None and len(m.atoms) == 4
+    m.leave_displacement()
+    assert np.allclose(m.positions, reference)
+
+
+def test_scan_files_in_the_common_group():
+    m = molecule(presets.water(), lock=True)
+    m.enter_displacement()
+    k, h = orbit_of(m, 'H')
+    in_plane = [label for label in ('B1', 'B2')
+                if (lambda b: np.abs(b).max() > 0)(m._orbit_basis(k, label))]
+    # the antisymmetric in-plane stretch keeps only the molecular plane
+    m.set_irrep(k, 'B2')
+    m.move_atom(h, m.atoms[h].position + [0.0, 0.1, 0.1])
+    group, labels, reference, d = m.scan_files()
+    assert in_plane and group == m.analysis().description_group
+    assert labels[0] in ('O', 'H') and sorted(labels) == ['H', 'H', 'O']
+    if group == 'Cs':       # standard Cs plane: xy, so the molecule has z = 0
+        assert np.allclose(reference[:, 2], 0) and np.allclose(d[:, 2], 0)
+    # the reference geometry plus the displacement is the displaced geometry
+    assert np.allclose(np.sort(np.linalg.norm(reference + d - (reference + d).mean(0), axis=1)),
+                       np.sort(np.linalg.norm(m.positions - m.positions.mean(0), axis=1)))
+
+
+def test_undo_across_displacement_mode():
+    m = molecule(presets.water(), lock=True)
+    start = m.positions.copy()
+    m.enter_displacement()
+    m.move_atom(1, m.atoms[1].position + [0.0, 0.0, 0.1])
+    moved = m.positions.copy()
+    m.leave_displacement()
+    m.undo()
+    assert m.displacing and np.allclose(m.positions, moved)
+    m.undo()        # moves push no undo step themselves (the canvas does, per drag)
+    assert not m.displacing and np.allclose(m.positions, start)
+    m.redo()
+    assert m.displacing
+    m.set_atoms(presets.methane())          # a new molecule ends displacement mode
+    assert not m.displacing
