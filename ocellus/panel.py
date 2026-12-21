@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QDoubleValidator, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from . import pointgroups as pg
 from .elements import parse_label
-from .io import write_qray
+from .io import read_qray, write_qray
 
 COLUMNS = ['#', 'Atom', 'x', 'y', 'z', 'Site', 'Γ (orbit)']
 ATOM = Qt.UserRole              # item data: the atom index
@@ -74,7 +74,10 @@ class Panel(QWidget):
         copy.clicked.connect(
             lambda: QGuiApplication.clipboard().setText(self.qray_block.toPlainText()))
         layout.addLayout(self._row(caption('QRAY INPUT (UNIQUE ATOMS)'), None, copy))
-        self.qray_block = QPlainTextEdit(readOnly=True)
+        self.qray_block = QPlainTextEdit()
+        self.qray_block.setToolTip('Edit the block and press Enter to apply it\n'
+                                   'Shift+Enter: new line')
+        self.qray_block.installEventFilter(self)
         self.qray_block.setMinimumHeight(130)
         layout.addWidget(self.qray_block, 1)
 
@@ -231,9 +234,7 @@ class Panel(QWidget):
             self._fill_character_table(result.description_group)
         self._fill_tree(result)
         self.update_measurement()
-        group, block = molecule.unique_atom_block()
-        self.qray_block.setPlainText(write_qray(group, block, self.digits,
-                                                electronic_group=molecule.electronic_group))
+        self._fill_qray_block()
         self._updating = False
 
     def _fill_group_box(self, result):
@@ -355,6 +356,44 @@ class Panel(QWidget):
                 lambda index, k=k, b=box: self.molecule.set_irrep(k, b.itemText(index)))
             item.setText(column, '')
             self.tree.setItemWidget(item, column, box)
+
+    # -------------------------------------------------------------- Qray block
+    def _fill_qray_block(self):
+        """The block of the current geometry; text being edited is kept."""
+        block = self.qray_block
+        block.setReadOnly(self.molecule.displacing)     # applying would leave the mode
+        if block.hasFocus() and block.document().isModified():
+            return
+        group, atoms = self.molecule.unique_atom_block()
+        block.setPlainText(write_qray(group, atoms, self.digits,
+                                     electronic_group=self.molecule.electronic_group))
+        block.document().setModified(False)
+
+    def eventFilter(self, watched, event):
+        """Enter in the Qray block applies it; Shift+Enter is a new line."""
+        if (watched is self.qray_block and event.type() == QEvent.KeyPress
+                and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and not event.modifiers() & Qt.ShiftModifier
+                and not self.qray_block.isReadOnly()):
+            self.apply_qray_block()
+            return True
+        return super().eventFilter(watched, event)
+
+    def apply_qray_block(self):
+        """Read the edited block as Qray would: with a group line the atoms are
+        the unique ones (locked); without, all atoms.  Errors keep the text."""
+        try:
+            geo = read_qray(self.qray_block.toPlainText())
+        except ValueError as ex:
+            self.main_window.statusBar().showMessage(f'Qray block: {ex}', 8000)
+            return False
+        self.qray_block.document().setModified(False)
+        self.molecule.set_atoms(geo.atoms, locked_group=geo.group,
+                                electronic_group=geo.electronic_group)
+        self.main_window.statusBar().showMessage(
+            f'applied: {len(self.molecule.atoms)} atoms in {geo.group or "detected group"}',
+            4000)
+        return True
 
     # ----------------------------------------------------------- measurement
     MEASURE_SYMBOLS = {'distance': 'r', 'angle': '∠', 'dihedral': 'τ'}

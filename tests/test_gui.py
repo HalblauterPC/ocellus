@@ -278,3 +278,23 @@ def test_hints_one_command_per_line(window):
     window._toggle_view('hints', False)
     assert not window.canvas.grab().isNull()
     window._toggle_view('hints', True)
+
+
+def test_edit_the_qray_block(window):
+    """Paul (2026-12-22): edit the block, Enter applies it."""
+    window.load_preset('Water (C2v)')
+    block = window.panel.qray_block
+    text = 'geometry {\n  group C3v\n  N  0 0 0.1\n  H  0.94 0 -0.27\n}\n'
+    block.setPlainText(text)
+    block.setFocus()
+    qt_test = pytest.importorskip('PySide6.QtTest')
+    qt_test.QTest.keyClick(block, QtCore.Qt.Key_Return)
+    molecule = window.molecule
+    assert molecule.locked_group == 'C3v' and len(molecule.atoms) == 4    # N + 3 H
+    window.panel.refresh()
+    assert 'C3v' in block.toPlainText()
+    block.setPlainText('geometry {\n  group C3v\n  Xx 0 0 0\n}\n')       # an error keeps the text
+    assert not window.panel.apply_qray_block()
+    assert 'Xx' in block.toPlainText() and len(molecule.atoms) == 4
+    molecule.undo()
+    assert len(molecule.atoms) == 3
