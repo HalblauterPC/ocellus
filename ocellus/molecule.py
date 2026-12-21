@@ -217,10 +217,54 @@ class Molecule:
     def keep_on_element(self, i, position):
         """``position`` projected onto the symmetry element atom i sits on (in
         displacement mode: its reference site)."""
+        return self.element_constraint(i)(position)
+
+    def element_constraint(self, i):
+        """The projection onto the plane, axis or point atom i sits on now (in
+        displacement mode: its reference site), as a function of a position."""
         centre, ops, _ = self._symmetry()
         anchor = (self.reference if self.displacing else self.atoms)[i].position - centre
         fixing = [g for g in ops if np.linalg.norm(g @ anchor - anchor) < sym.MERGE_TOL * 10]
-        return centre + np.mean(fixing, axis=0) @ (np.asarray(position) - centre)
+        projector = np.mean(fixing, axis=0)
+        return lambda position: centre + projector @ (np.asarray(position, float) - centre)
+
+    def grab(self, indices):
+        """Start moving atoms together: where each is, and (locked) which unique
+        atom and operation it comes from.  Pass the result to move_grabbed."""
+        locked = self.locked_group and not self.displacing
+        return [(i, self.atoms[i].position.copy(), self.image_of[i] if locked else None)
+                for i in indices]
+
+    def move_grabbed(self, grabbed, delta, live=False, in_irrep=None):
+        """Shift grabbed atoms rigidly by ``delta``: their distances stay.  Locked,
+        each orbit moves once (by its first grabbed atom) and the images follow;
+        displacing, as the lock or ``in_irrep`` says.  Returns the grabbed atoms'
+        indices afterwards (locked orbits may grow or shrink)."""
+        delta = np.asarray(delta, float)
+        indices = [i for i, _, _ in grabbed]
+        if self.displacing:
+            lock = self.irrep_lock if in_irrep is None else in_irrep
+            orbit = self.reference_analysis().orbit
+            moved = set()
+            for i, start, _ in grabbed:
+                if lock and orbit[i] in moved:
+                    continue
+                moved.add(orbit[i])
+                self._displace(i, start + delta, lock)
+        elif self.locked_group:
+            ops = pg.standard_operations(self.locked_group)
+            moved = {}
+            for _, start, (k, gi) in grabbed:
+                if k not in moved:
+                    moved[k] = start + delta
+                    self.unique_atoms[k].position = self._snap(ops[gi].T @ (start + delta))
+            self._expand()
+            indices = [self._image_nearest(k, start + delta) for _, start, (k, _) in grabbed]
+        else:
+            for i, start, _ in grabbed:
+                self.atoms[i].position = start + delta
+        self.changed(reanalyse=not live)
+        return indices
 
     def snap_to_element(self, position, radius=0.35):
         """A point on a symmetry element (centre, axis or plane), where an atom

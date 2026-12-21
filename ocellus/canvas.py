@@ -29,7 +29,8 @@ from .theme import LIGHT
 
 HINTS = {
     'rotate': 'drag: rotate · shift/middle-drag: pan · wheel: zoom',
-    'move': 'click: select · drag atom: move in screen plane · ctrl: stay on its plane or axis',
+    'move': 'click: select · drag: move the selection · drag on empty space: select in a'
+            ' rectangle (shift: add) · ctrl: stay on the plane or axis',
     'draw': 'click empty: place atom · click atom: add bonded atom · drag from atom: aim'
             ' · ctrl: onto a plane or axis',
     'erase': 'click atom: delete (locked: deletes the whole orbit)',
@@ -79,6 +80,7 @@ class Canvas(QWidget):
         self._last = None
         self._drag = None                   # ('move', atom, depth) or ('draw', atom or None)
         self._rubber_band = None
+        self._selection_rectangle = None    # move tool: drag on empty space
         self._preview = []                  # draw tool: where the atoms would go
         self._orbit_mates = set()
         self._cube_hover = None             # direction of the view cube under the cursor
@@ -151,6 +153,14 @@ class Canvas(QWidget):
         if self._rubber_band is not None:
             painter.setPen(QPen(QColor(self.theme.accent), 2, Qt.DashLine))
             painter.drawLine(point(self._rubber_band[0]), point(self._rubber_band[1]))
+        if self._selection_rectangle is not None:
+            fill = QColor(self.theme.accent)
+            fill.setAlpha(28)
+            painter.setPen(QPen(QColor(self.theme.accent), 1.2, Qt.DashLine))
+            painter.setBrush(fill)
+            (x0, y0), (x1, y1) = self._selection_rectangle
+            painter.drawRoundedRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)),
+                                    3, 3)
         self._draw_hint(painter)
         self._draw_triad(painter)
         self._draw_cube(painter)
@@ -685,10 +695,14 @@ class Canvas(QWidget):
                 self.set_selection(set(self.selection) ^ {hit})
             elif hit not in self.selection:
                 self.set_selection([hit])
-            self.molecule.push_undo()
-            self._drag = ('move', hit, self.depth_of(self.molecule.atoms[hit].position))
+            if hit in self.selection:
+                self.molecule.push_undo()
+                start = self.molecule.atoms[hit].position.copy()
+                self._drag = ('move', start, self.depth_of(start),
+                              self.molecule.grab([hit] + [i for i in self.selection if i != hit]),
+                              self.molecule.element_constraint(hit))
         elif self.tool == 'move':
-            self.set_selection([])
+            self._drag = ('select', event.modifiers() & Qt.ShiftModifier)
         elif self.tool == 'draw':
             self._drag = ('draw', hit)
         elif self.tool == 'erase' and hit is not None:
@@ -719,15 +733,16 @@ class Canvas(QWidget):
             self.view_rotation = (pg.rotation((0, 1, 0), dx * 0.01)
                                   @ pg.rotation((1, 0, 0), dy * 0.01) @ self.view_rotation)
         elif self._drag and self._drag[0] == 'move':
-            _, i, depth = self._drag
+            _, start, depth, grabbed, constraint = self._drag
             current = event.modifiers()
-            moved = self.molecule.move_atom(
-                i, self.unproject(x, y, depth), live=True,
-                on_element=bool(current & Qt.ControlModifier),
+            target = self.unproject(x, y, depth)
+            if current & Qt.ControlModifier:   # the grabbed atom stays on its element
+                target = constraint(target)
+            self.selection = self.molecule.move_grabbed(
+                grabbed, target - start, live=True,
                 in_irrep=True if current & Qt.AltModifier else None)
-            if moved != i:                     # locked mode: the orbit changed
-                self._drag = ('move', moved, depth)
-                self.selection = [moved]
+        elif self._drag and self._drag[0] == 'select':
+            self._selection_rectangle = (self._press[:2], (x, y))
         elif self._drag and self._drag[0] == 'draw' and self._drag[1] is not None:
             (start,), _ = self.project(self.molecule.atoms[self._drag[1]].position)
             self._rubber_band = (start, (x, y))
@@ -739,11 +754,14 @@ class Canvas(QWidget):
             return
         x, y = event.position().x(), event.position().y()
         dragged = np.hypot(x - self._press[0], y - self._press[1]) > 4
-        drag = self._drag
-        self._press = self._drag = self._rubber_band = None
+        drag, rectangle = self._drag, self._selection_rectangle
+        self._press = self._drag = self._rubber_band = self._selection_rectangle = None
         if drag and drag[0] == 'move':
             self.molecule.changed()
             self.selectionChanged.emit(self.selection)
+        elif drag and drag[0] == 'select':
+            inside = self.atoms_in_rectangle(*rectangle) if rectangle and dragged else []
+            self.set_selection((set(self.selection) if drag[1] else set()) | set(inside))
         elif drag and drag[0] == 'draw':
             start = drag[1]
             position = self._placement(start, x, y, dragged, event.modifiers())
@@ -751,6 +769,15 @@ class Canvas(QWidget):
             if index is not None:
                 self.set_selection([index])
         self.update()
+
+    def atoms_in_rectangle(self, corner, other):
+        """Atoms whose centres lie inside the screen rectangle."""
+        if not self.molecule.atoms:
+            return []
+        screen, _ = self.project(self.molecule.positions)
+        lo, hi = np.minimum(corner, other), np.maximum(corner, other)
+        inside = np.all((screen >= lo) & (screen <= hi), axis=1)
+        return [int(i) for i in np.where(inside)[0]]
 
     def _placement(self, start, x, y, dragged, modifiers):
         """Where the draw tool puts an atom: at the cursor (in the plane through

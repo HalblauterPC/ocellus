@@ -199,3 +199,26 @@ def test_text_scale(window):
     assert np.isclose(window.ui_scale, 1.21) and window.canvas.ui_scale == window.ui_scale
     window.scale_text(None)
     assert window.ui_scale == 1.0
+
+
+def test_rectangle_selection_and_group_drag(window, app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    window.load_preset('Water (C2v)')
+    window.tool_actions['move'].setChecked(True)
+    canvas = window.canvas
+    screen, _ = canvas.project(window.molecule.positions)
+    lo, hi = screen.min(0) - 30, screen.max(0) + 30
+    QTest.mousePress(canvas, QtCore.Qt.LeftButton, pos=QPoint(*map(int, lo)))
+    QTest.mouseMove(canvas, QPoint(*map(int, (lo + hi) / 2)))
+    QTest.mouseMove(canvas, QPoint(*map(int, hi)))
+    QTest.mouseRelease(canvas, QtCore.Qt.LeftButton, pos=QPoint(*map(int, hi)))
+    assert canvas.selection == [0, 1, 2]
+    before = window.molecule.positions.copy()
+    start = QPoint(*map(int, screen[0]))
+    QTest.mousePress(canvas, QtCore.Qt.LeftButton, pos=start)
+    QTest.mouseMove(canvas, start + QPoint(20, 0))
+    QTest.mouseMove(canvas, start + QPoint(40, 10))
+    QTest.mouseRelease(canvas, QtCore.Qt.LeftButton, pos=start + QPoint(40, 10))
+    shift = window.molecule.positions - before
+    assert np.abs(shift).max() > 0.1 and np.allclose(shift, shift[0])   # all moved alike

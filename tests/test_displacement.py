@@ -231,3 +231,28 @@ def test_undo_across_displacement_mode():
     assert m.displacing
     m.set_atoms(presets.methane())          # a new molecule ends displacement mode
     assert not m.displacing
+
+
+# ------------------------------------------------------------ group moves
+def distances(x):
+    return np.linalg.norm(x[:, None] - x[None], axis=2)
+
+
+def test_group_move_is_rigid_in_free_mode():
+    m = molecule(presets.ethane())
+    chosen = [0, 2, 3, 4]                     # one CH3 group
+    before = distances(m.positions[chosen])
+    m.move_grabbed(m.grab(chosen), [0.3, -0.2, 0.5])
+    assert np.allclose(distances(m.positions[chosen]), before)
+    assert np.allclose(m.positions[1], presets.ethane()[1].position)   # the rest stays
+
+
+def test_group_move_locked_moves_each_orbit_once():
+    m = molecule(presets.ch3d(), lock=True)
+    c = next(i for i, a in enumerate(m.atoms) if a.label == 'C')
+    d = next(i for i, a in enumerate(m.atoms) if a.label == 'H(2)')
+    before = np.linalg.norm(m.atoms[c].position - m.atoms[d].position)
+    new = m.move_grabbed(m.grab([c, d]), [0.0, 0.0, 0.25])     # along the C3 axis
+    assert len(m.atoms) == 5
+    assert np.isclose(np.linalg.norm(m.atoms[new[0]].position - m.atoms[new[1]].position), before)
+    assert m.analysis().description_group == 'C3v'
