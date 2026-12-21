@@ -346,3 +346,19 @@ def test_image_style_shortcuts_and_u_toggles(window):
     assert window.canvas.show['images'] == 'hidden' and actions['hidden'].isChecked()
     actions['hidden'].trigger()                                         # U again: back
     assert window.canvas.show['images'] == 'translucent' and actions['translucent'].isChecked()
+
+
+def test_site_menu_moves_the_orbit(window):
+    """Paul (2026-12-22): change an orbit's site from the table."""
+    window.load_preset('Ammonia (C3v)')
+    molecule, panel = window.molecule, window.panel
+    assert molecule.lock(True)
+    panel.refresh()
+    h = next(i for i, a in enumerate(molecule.atoms) if a.element == 'H')
+    button = panel.tree.itemWidget(panel._items[h], panel.SITE_COLUMN)
+    assert button.text().startswith('Cs')
+    menu = button.menu()
+    panel._fill_site_menu(h, menu)
+    general = next(a for a in menu.actions() if '×6' in a.text())
+    general.trigger()
+    assert len(molecule.atoms) == 7

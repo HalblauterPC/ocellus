@@ -331,6 +331,8 @@ class Panel(QWidget):
             top.setExpanded(self.expand_all.isChecked() or u in self._expanded)
         if self.molecule.displacing:
             self._irrep_boxes()
+        elif self.molecule.locked_group:
+            self._site_buttons(result)
         self.show_selection(self.main_window.canvas.selection)
 
     def _irrep_boxes(self):
@@ -359,6 +361,42 @@ class Panel(QWidget):
                 lambda index, k=k, b=box: self.molecule.set_irrep(k, b.itemText(index)))
             item.setText(column, '')
             self.tree.setItemWidget(item, column, box)
+
+    SITE_COLUMN = 5
+
+    def _site_buttons(self, result):
+        """Locked build mode: on each orbit's row a menu of the sites the orbit
+        can take (centre, an axis, a plane, general) with their Γ; choosing one
+        moves the unique atom there, and images appear or merge."""
+        for i, item in self._items.items():
+            if item.parent() is not None:
+                continue
+            button = QToolButton(objectName='site', popupMode=QToolButton.InstantPopup,
+                                 text=f'{result.site_group[i]} ▾', autoRaise=True)
+            button.setToolTip('Move the orbit to another kind of site')
+            menu = QMenu(button)
+            menu.aboutToShow.connect(lambda i=i, m=menu: self._fill_site_menu(i, m))
+            button.setMenu(menu)
+            item.setText(self.SITE_COLUMN, '')
+            self.tree.setItemWidget(item, self.SITE_COLUMN, button)
+
+    def _fill_site_menu(self, i, menu):
+        menu.clear()
+        self._menu_caption(menu, 'MOVE THE ORBIT TO A SITE')
+        for site in self.molecule.site_choices(i):
+            where = {'general': 'general position', 'centre': 'at the centre'}.get(
+                site.element, f'on {site.element}')
+            text = f'{site.site_group}  {where}   ×{site.count}     Γ = {site.irreps}'
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(site.current)
+            action.triggered.connect(lambda _=False, s=site: self._set_site(i, s))
+
+    def _set_site(self, i, site):
+        if site.current:
+            return
+        index = self.molecule.set_site(i, site)
+        self.main_window.canvas.set_selection([index])
 
     # -------------------------------------------------------------- Qray block
     def _fill_qray_block(self):

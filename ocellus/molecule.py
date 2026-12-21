@@ -622,6 +622,25 @@ class Molecule:
         return (group, [self.atoms[i].label for i in order], reference[order],
                 (d @ frame.T)[order])
 
+    # ------------------------------------------------------------------ sites
+    def site_choices(self, i):
+        """Locked build mode: the kinds of site atom i's orbit can take
+        (symmetry.Site), else []."""
+        if not self.locked_group or self.displacing:
+            return []
+        k = self.image_of[i][0]
+        return sym.site_choices(self.locked_group, self.unique_atoms[k].position)
+
+    def set_site(self, i, site):
+        """Move atom i's orbit to ``site`` (one of site_choices(i)); its images
+        appear or merge.  Returns the atom's index afterwards."""
+        k = self.image_of[i][0]
+        self.push_undo()
+        self.unique_atoms[k].position = np.array(site.position, float)
+        self._expand()
+        self.changed()
+        return self._image_nearest(k, site.position)
+
     # ------------------------------------------------------------ measurements
     def measurement(self, indices):
         """The distance, angle or dihedral of 2, 3 or 4 atoms (in selection

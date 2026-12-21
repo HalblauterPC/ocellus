@@ -152,3 +152,44 @@ def test_free_mode_export():
     m.set_atoms(in_random_frame(presets.ch3d()))
     text = write_qray(*m.unique_atom_block(), digits=4)
     assert 'group C3v' in text and '1.0277' in text and '-0.3633' in text
+
+
+# Site choices (Paul's site drop-down).  Orbit sizes by hand: |G| / |site group|.
+def test_site_choices_of_ammonia_h():
+    from ocellus import symmetry as sym
+    choices = sym.site_choices('C3v', np.array([0.9377, 0, -0.3873]))
+    assert [(c.element, c.site_group, c.count) for c in choices] == [
+        ('C3', 'C3v', 1), ('σv', 'Cs', 3), ('general', 'C1', 6)]
+    assert [c.current for c in choices] == [False, True, False]
+    # Γ (Cotton): on the axis A1 + E; on σv 2A1 + A2 + 3E; general 3 × regular
+    assert [c.irreps for c in choices] == ['A1 + E', '2A1 + A2 + 3E', '3A1 + 3A2 + 6E']
+
+
+def test_site_choices_in_oh_from_the_c4_axis():
+    from ocellus import symmetry as sym
+    ops = pg.standard_operations('Oh')
+    choices = sym.site_choices('Oh', np.array([0, 0, 1.5]))
+    assert sorted(c.count for c in choices) == [1, 6, 8, 12, 24, 24, 48]
+    for c in choices:
+        stabiliser = [g for g in ops if np.linalg.norm(g @ c.position - c.position) < 1e-6]
+        assert len(stabiliser) * c.count == 48
+        assert pg.name_group(np.array(stabiliser)) == c.site_group
+        images = np.array([g @ c.position for g in ops])
+        d = np.linalg.norm(images - c.position, axis=1)
+        assert d[d > 1e-6].min(initial=9) > 0.5            # the 0.5 Å snap keeps it there
+
+
+def test_set_site_grows_and_merges_the_orbit():
+    m = Molecule()
+    m.set_atoms(presets.ammonia())
+    assert m.lock(True)
+    h = next(i for i, a in enumerate(m.atoms) if a.element == 'H')
+    general = next(c for c in m.site_choices(h) if c.element == 'general')
+    i = m.set_site(h, general)
+    assert len(m.atoms) == 1 + 6
+    axis = next(c for c in m.site_choices(i) if c.element == 'C3')
+    m.set_site(i, axis)
+    assert len(m.atoms) == 2
+    m.undo()
+    m.undo()
+    assert len(m.atoms) == 4

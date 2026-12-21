@@ -162,6 +162,9 @@ QToolButton#groups {{ background: {t.card}; color: {t.ink}; border: 1px solid {t
               border-radius: 6px; padding: 2px 8px; text-align: left; }}
 QToolButton#groups:hover {{ border-color: {t.border}; }}
 QToolButton#groups::menu-indicator {{ image: none; width: 0; }}
+QToolButton#site {{ border: none; padding: 0 2px; color: {t.ink}; }}
+QToolButton#site:hover {{ background: {t.hover}; border-radius: 4px; }}
+QToolButton#site::menu-indicator {{ image: none; width: 0; }}
 QMenu::right-arrow {{ image: url({icon['right']}); width: 12px; height: 12px; }}
 QCheckBox {{ color: {t.ink}; spacing: 6px; }}
 QCheckBox::indicator {{ width: 13px; height: 13px; border: 1px solid {t.border};
