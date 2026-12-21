@@ -30,16 +30,34 @@ def orbit_of(m, element):
 
 
 # --------------------------------------------------------------- build mode
-def test_noisy_methane_snaps_into_td_within_the_tolerance():
-    rng = np.random.default_rng(3)
+def noisy_methane(noise, seed=3):
+    rng = np.random.default_rng(seed)
     atoms = presets.methane()
     for a in atoms:
-        a.position = a.position + rng.normal(0, 0.03, 3)
-    m = molecule(atoms)
-    m.set_tolerance(0.15)
-    moved = m.choose_group('Td')
-    assert 0.01 < moved < 0.15
-    assert m.locked_group == 'Td' and len(m.atoms) == 5
+        a.position = a.position + rng.normal(0, noise, 3)
+    return atoms
+
+
+@pytest.mark.parametrize('noise,tol', [(0.005, 0.02), (0.005, 0.2), (0.01, 0.05),
+                                       (0.015, 0.1), (0.03, 0.15)])
+def test_noisy_methane_is_td_from_a_tolerance_on(noise, tol):
+    """Found 2026-12-22: noisy input was never Td and crashed at loose
+    tolerances (the operations did not close).  Exact operations now come
+    from the atom permutations; the group is Td once tol covers the noise."""
+    m = molecule(noisy_methane(noise))
+    m.set_tolerance(tol)
+    assert m.analysis().description_group == 'Td'
+    assert m.lock(True) and m.locked_group == 'Td' and len(m.atoms) == 5
+    d = np.linalg.norm(m.positions[1:] - m.positions[0], axis=1)
+    assert np.ptp(d) < 1e-9                     # locked: four equal C-H
+
+
+def test_noisy_detection_never_crashes():
+    for noise in (0.005, 0.01, 0.03, 0.08):
+        for tol in (0.002, 0.02, 0.05, 0.1, 0.2, 0.4):
+            m = molecule(noisy_methane(noise, seed=5))
+            m.set_tolerance(tol)
+            assert m.analysis().description_group in pg.group_names()
 
 
 # Forcing reads the unique atoms in the new group (as Qray reads a block with

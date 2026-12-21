@@ -105,10 +105,69 @@ def detect_operations(positions, labels, tol=0.1):
             if n <= 2 * pg.MAX_AXIS_ORDER and matcher.is_symmetry(pg.improper_rotation(d, n)):
                 found.append(pg.improper_rotation(d, n))
                 break
-    group = pg.close_group(found, tol=0.05, limit=120)
-    if group is None:              # loose tolerance: products drift, keep what was found
-        group = np.array(found)
-    return np.array([g for g in group if matcher.permutation(g, 1.5 * tol) is not None])
+    elements = [(matcher.permutation(g, 1.5 * tol), np.linalg.det(g) > 0) for g in found]
+    elements = [e for e in elements if e[0] is not None]
+    group = exact_group(positions, elements, 1.5 * tol)
+    if group is None:   # some operations don't fit together: add them one by one
+        kept = elements[:1]
+        for e in elements[1:]:
+            if exact_group(positions, kept + [e], 1.5 * tol) is not None:
+                kept.append(e)
+        group = exact_group(positions, kept, 1.5 * tol)
+    return group
+
+
+def _close_elements(elements, limit=240):
+    """Close (permutation, proper) pairs under composition: exact, no drift.
+    g x_i = x_p(i), so the product g h has the permutation p_g[p_h]."""
+    group = {(tuple(range(len(elements[0][0]))), True)}
+    group |= {(tuple(int(i) for i in p), bool(proper)) for p, proper in elements}
+    frontier = list(group)
+    while frontier:
+        new = []
+        for p, a in frontier:
+            for q, b in list(group):
+                for product in ((tuple(p[i] for i in q), a == b), (tuple(q[i] for i in p), a == b)):
+                    if product not in group:
+                        group.add(product)
+                        new.append(product)
+        if len(group) > limit:
+            return None
+        frontier = new
+    return sorted(group, key=lambda e: (e[0] != tuple(range(len(e[0]))), not e[1]))
+
+
+def _procrustes(x, y, proper):
+    """The orthogonal matrix R (det +1 if ``proper``, else -1) that maps the rows
+    of x closest onto those of y (least squares)."""
+    u, _, vt = np.linalg.svd(y.T @ x)
+    if (np.linalg.det(u @ vt) > 0) != proper:
+        u[:, -1] *= -1                  # the smallest singular value's direction
+    return u @ vt
+
+
+def exact_group(positions, elements, tol, sweeps=4):
+    """Exact operations of noisy, centred, non-linear positions, from atom
+    permutations with their properness (elements: [(perm, proper)]).  The
+    permutations are closed into a group combinatorially; each gets the
+    orthogonal matrix that fits it best (Procrustes) on the symmetrized
+    positions, which a few sweeps make exactly symmetric.  None if the group
+    is too large or an operation moves an atom more than ``tol``."""
+    if not elements:
+        return np.eye(3)[None]
+    closed = _close_elements(elements)
+    if closed is None:
+        return None
+    positions = np.asarray(positions, float)
+    perms = np.array([p for p, _ in closed])
+    x = positions
+    for _ in range(sweeps):
+        ops = np.array([_procrustes(x, x[list(p)], proper) for p, proper in closed])
+        x = symmetrize(positions, perms, ops)
+    for g, p in zip(ops, perms):
+        if np.linalg.norm(positions @ g.T - positions[p], axis=1).max() > tol:
+            return None
+    return ops
 
 
 def detect_group(positions, labels, tol):
