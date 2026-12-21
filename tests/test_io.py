@@ -125,3 +125,16 @@ def test_xyz_with_blank_lines():
 def test_xyz_without_comment_line():
     atoms = read_xyz("2\nH 0 0 0\nH 0 0 0.74\n")
     assert [a.label for a in atoms] == ['H', 'H']
+
+
+@pytest.mark.parametrize('symbol,z,row,column', [
+    ('Cs', 55, 6, 1), ('La', 57, 6, 3), ('Lu', 71, 6, 3), ('Hf', 72, 6, 4), ('Pt', 78, 6, 10),
+    ('Au', 79, 6, 11), ('Hg', 80, 6, 12), ('Pb', 82, 6, 14), ('Rn', 86, 6, 18),
+    ('Ra', 88, 7, 2), ('U', 92, 7, 3), ('Cm', 96, 7, 3)])
+def test_heavy_elements(symbol, z, row, column):
+    """Paul (2026-12-22): Au, Rn, Hg were unknown.  Z, row and column from the
+    periodic table; f block in group 3."""
+    from ocellus.elements import SYMBOLS, parse_label, period_and_group
+    assert SYMBOLS.index(symbol) + 1 == z
+    assert period_and_group(symbol) == (row, column)
+    assert parse_label(f'{symbol}*') == (symbol, None, True)

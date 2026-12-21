@@ -9,7 +9,8 @@ import numpy as np
 
 SYMBOLS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe '
            'Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In '
-           'Sn Sb Te I Xe').split()
+           'Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W '
+           'Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm').split()
 
 # Covalent radii in Å (Cordero et al. 2008); they decide bonds and ball sizes.
 COVALENT_RADIUS = dict(zip(SYMBOLS, [
@@ -17,7 +18,10 @@ COVALENT_RADIUS = dict(zip(SYMBOLS, [
     1.11, 1.07, 1.05, 1.02, 1.06, 2.03, 1.76, 1.70, 1.60, 1.53, 1.39, 1.39, 1.32,
     1.26, 1.24, 1.32, 1.22, 1.22, 1.20, 1.19, 1.20, 1.20, 1.16, 2.20, 1.95, 1.90,
     1.75, 1.64, 1.54, 1.47, 1.46, 1.42, 1.39, 1.45, 1.44, 1.42, 1.39, 1.39, 1.38,
-    1.39, 1.40]))
+    1.39, 1.40, 2.44, 2.15, 2.07, 2.04, 2.03, 2.01, 1.99, 1.98, 1.98, 1.96, 1.94, 1.92,
+    1.92, 1.89, 1.90, 1.87, 1.87, 1.75, 1.70, 1.62, 1.51, 1.44, 1.41, 1.36, 1.36, 1.32,
+    1.45, 1.46, 1.48, 1.40, 1.50, 1.50, 2.60, 2.21, 2.15, 2.06, 2.00, 1.96, 1.90, 1.87,
+    1.80, 1.69]))     # Cordero's table ends at Cm
 
 # Ball colours.  Main-group non-metals keep the usual CPK colours; the rest
 # follows a system (Paul's wish): halogens from green fluorine to violet iodine,
@@ -26,22 +30,27 @@ COVALENT_RADIUS = dict(zip(SYMBOLS, [
 CPK = {'H': '#f2f2f0', 'C': '#a8a8a8', 'N': '#3f6fd0', 'O': '#b5241f', 'P': '#f08a2a',
        'S': '#f0c93a', 'Se': '#e8a032', 'B': '#f2b0a0', 'Si': '#d8c09a', 'Ge': '#8fa3a3',
        'As': '#b58ad6', 'Sb': '#9e73b5', 'Te': '#c98a3a'}
-HALOGENS = {'F': '#a6e36b', 'Cl': '#4fbf4f', 'Br': '#3f8fc0', 'I': '#7a3fa0'}
+HALOGENS = {'F': '#a6e36b', 'Cl': '#4fbf4f', 'Br': '#3f8fc0', 'I': '#7a3fa0',
+            'At': '#5a2d6e'}
 NOBLE_GASES = {'He': '#ffb08a', 'Ne': '#ff5a36', 'Ar': '#b07cff', 'Kr': '#dfe6ff',
-               'Xe': '#6fa8ff'}
+               'Xe': '#6fa8ff', 'Rn': '#e0607a'}
 NATIVE_METALS = {'Fe': '#652b22', 'Cu': '#d08860', 'Ag': '#d9dde3', 'Au': '#ffbf00'}
 
 
 def period_and_group(element):
-    """Row and column (1-18) in the periodic table, for Z ≤ 54."""
+    """Row and column (1-18) in the periodic table; lanthanides and actinides
+    count as group 3."""
     z = SYMBOLS.index(element) + 1
-    for period, (first, last) in enumerate([(1, 2), (3, 10), (11, 18), (19, 36), (37, 54)], 1):
+    periods = [(1, 2), (3, 10), (11, 18), (19, 36), (37, 54), (55, 86), (87, 118)]
+    for period, (first, last) in enumerate(periods, 1):
         if first <= z <= last:
             column = z - first + 1
             if period == 1:
                 return period, 1 if z == 1 else 18
             if period in (2, 3) and column > 2:
                 column += 10                     # p block starts at group 13
+            if period >= 6 and column > 2:      # the f block (15 elements) sits in group 3
+                column = max(3, column - 14)
             return period, column
     raise ValueError(element)
 
