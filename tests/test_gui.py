@@ -269,3 +269,12 @@ def test_measure_and_set_an_angle(window):
     assert molecule.analysis().description_group == 'C2v'
     window.canvas.set_selection([o])
     assert panel.measure_row.isHidden()
+
+
+def test_hints_one_command_per_line(window):
+    window.canvas.set_tool('move')
+    lines = window.canvas.hint_lines()
+    assert len(lines) >= 4 and all('·' not in line for line in lines)
+    window._toggle_view('hints', False)
+    assert not window.canvas.grab().isNull()
+    window._toggle_view('hints', True)

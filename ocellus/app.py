@@ -50,6 +50,7 @@ VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
     'axes': ('Rotation axes Cₙ', 'A'),
     'inversion': ('Inversion centre i', 'I'),
     'numbers': ('Atom numbers', 'N'),
+    'hints': ('Hints (mouse commands)', '?'),
 }
 EXPORT_FILTERS = {   # file dialog filter: format
     'Qray geometry block (*.inp *.in *.txt)': 'qray',
@@ -192,8 +193,10 @@ class MainWindow(QMainWindow):
                 IMAGE_SHORTCUTS.get(key), checkable=True, checked=key == style))
         menu.addSeparator()
         for key, (text, shortcut) in VIEW_TOGGLES.items():
+            if key == 'hints':      # on by default, remembered
+                self.canvas.show[key] = self.settings.value('hints', 'true') == 'true'
             self._menu_action(menu, text, lambda on, k=key: self._toggle_view(k, on), shortcut,
-                              checkable=True)
+                              checkable=True, checked=self.canvas.show[key])
         menu.addSeparator()
         self._menu_action(menu, 'Fit the molecule', self.canvas.fit, 'F')
         self._menu_action(menu, 'Dark mode', self._toggle_dark, 'Ctrl+D', checkable=True,
@@ -256,6 +259,8 @@ class MainWindow(QMainWindow):
 
     def _toggle_view(self, key, on):
         self.canvas.show[key] = on
+        if key == 'hints':
+            self.settings.setValue('hints', 'true' if on else 'false')
         self.canvas.update()
 
     def _displace(self, on):

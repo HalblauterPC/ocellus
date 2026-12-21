@@ -74,7 +74,7 @@ class Canvas(QWidget):
         # images: 'faded' (mixed with the paper), 'translucent', 'same' (as the unique
         # atoms), or 'hidden' (the asymmetric unit only)
         self.show = dict(planes=False, axes=False, inversion=False, numbers=False,
-                         images='faded')
+                         images='faded', hints=True)
         self.selection: list[int] = []
         self.hover = None
         self._press = None                  # (x, y, button, modifiers) while a button is down
@@ -699,15 +699,26 @@ class Canvas(QWidget):
         painter.setFont(QFont('DejaVu Serif', round(11 * self.ui_scale), italic=True))
         painter.drawText(QPointF(at[0] + 9, at[1] - 7), 'i')
 
-    def _draw_hint(self, painter):
-        painter.setPen(QColor(self.theme.muted))
-        painter.setFont(QFont('DejaVu Sans', round(9 * self.ui_scale)))
+    def hint_lines(self):
+        """The mouse commands of the current tool, one per line."""
         locked = self.molecule.locked_group
         if self.molecule.displacing:
             text = DISPLACEMENT_HINT
         else:
-            text = HINTS[self.tool] + (f'  ·  locked to {locked}' if locked else '')
-        painter.drawText(QPointF(12, self.height() - 12), text)
+            text = HINTS[self.tool] + (f' · locked to {locked}' if locked else '')
+        return text.split(' · ')
+
+    def _draw_hint(self, painter):
+        """Bottom right, one command per line (View ▾ → Hints, ?)."""
+        if not self.show['hints']:
+            return
+        painter.setPen(QColor(self.theme.muted))
+        painter.setFont(QFont('DejaVu Sans', round(9 * self.ui_scale)))
+        lines = self.hint_lines()
+        height = painter.fontMetrics().height()
+        box = QRectF(12, self.height() - 12 - len(lines) * height, self.width() - 24,
+                     len(lines) * height)
+        painter.drawText(box, Qt.AlignRight | Qt.AlignBottom, '\n'.join(lines))
 
     # ------------------------------------------------------------ interaction
     def set_tool(self, tool):
