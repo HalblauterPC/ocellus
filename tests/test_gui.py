@@ -324,3 +324,25 @@ def test_constraint_list(window):
     assert np.linalg.norm(x[1] - x[0]) == pytest.approx(oh)   # the other one is not enforced
     panel._remove_constraint(0)
     assert molecule.constraints == [(1, 0, 2)]
+
+
+def test_atom_numbers_contrast_with_the_ball(window):
+    """Paul (2026-12-22): numbers were white on white H in dark mode."""
+    canvas = window.canvas
+    for theme in (LIGHT, DARK):
+        window.apply_theme(theme)
+        assert canvas.number_color('H', False).lightness() < 80        # dark on white
+        assert canvas.number_color('O', False).lightness() > 180       # light on red
+
+
+def test_image_style_shortcuts_and_u_toggles(window):
+    """Paul (2026-12-22): U only switched on; the other styles had no keys."""
+    actions = window.image_actions
+    assert [actions[k].shortcut().toString() for k in ('faded', 'translucent', 'same', 'hidden')] \
+        == ['1', '2', '3', 'U']
+    actions['translucent'].trigger()
+    assert window.canvas.show['images'] == 'translucent'
+    actions['hidden'].trigger()
+    assert window.canvas.show['images'] == 'hidden' and actions['hidden'].isChecked()
+    actions['hidden'].trigger()                                         # U again: back
+    assert window.canvas.show['images'] == 'translucent' and actions['translucent'].isChecked()

@@ -44,7 +44,7 @@ IMAGE_STYLES = {   # canvas.show['images']: menu text
     'same': 'Images in full colour (for figures)',
     'hidden': 'Asymmetric unit only',
 }
-IMAGE_SHORTCUTS = {'hidden': 'U'}
+IMAGE_SHORTCUTS = {'faded': '1', 'translucent': '2', 'same': '3', 'hidden': 'U'}
 VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
     'planes': ('Mirror planes σ', 'P'),
     'axes': ('Rotation axes Cₙ', 'A'),
@@ -170,11 +170,14 @@ class MainWindow(QMainWindow):
             action.triggered.connect(slot)
             self.addAction(action)
 
-    def _menu_action(self, menu, text, slot, shortcut=None, checkable=False, checked=False):
+    def _menu_action(self, menu, text, slot, shortcut=None, checkable=False, checked=False,
+                     on_trigger=False):
+        """A menu entry; a checkable one calls ``slot`` when toggled, unless
+        ``on_trigger`` (then also when the checked entry is chosen again)."""
         action = menu.addAction(text)
         action.setCheckable(checkable)
         action.setChecked(checked)
-        (action.toggled if checkable else action.triggered).connect(slot)
+        (action.toggled if checkable and not on_trigger else action.triggered).connect(slot)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
             self.addAction(action)          # the shortcut works with the menu closed
@@ -187,10 +190,14 @@ class MainWindow(QMainWindow):
         style = self.settings.value('images', 'faded')
         style = style if style in IMAGE_STYLES else 'faded'
         self.canvas.show['images'] = style
+        self.image_actions = {}
+        self._shown_style = style if style != 'hidden' else 'faded'
         for key, text in IMAGE_STYLES.items():
-            styles.addAction(self._menu_action(
-                menu, text, lambda on, k=key: on and self._set_image_style(k),
-                IMAGE_SHORTCUTS.get(key), checkable=True, checked=key == style))
+            action = self._menu_action(  # U on the checked entry switches back
+                menu, text, lambda _=False, k=key: self._image_style_chosen(k),
+                IMAGE_SHORTCUTS.get(key), checkable=True, checked=key == style, on_trigger=True)
+            styles.addAction(action)
+            self.image_actions[key] = action
         menu.addSeparator()
         for key, (text, shortcut) in VIEW_TOGGLES.items():
             if key == 'hints':      # on by default, remembered
@@ -209,7 +216,17 @@ class MainWindow(QMainWindow):
         button.setMenu(menu)
         return button
 
+    def _image_style_chosen(self, style):
+        """Menu or shortcut; the asymmetric unit (U) toggles back to the last style."""
+        if style == 'hidden' and self.canvas.show['images'] == 'hidden':
+            style = self._shown_style
+        self._set_image_style(style)
+
     def _set_image_style(self, style):
+        if style != 'hidden':
+            self._shown_style = style
+        if hasattr(self, 'image_actions'):
+            self.image_actions[style].setChecked(True)
         self.canvas.show['images'] = style
         self.settings.setValue('images', style)
         self.canvas.update()

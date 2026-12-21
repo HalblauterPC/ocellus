@@ -408,6 +408,15 @@ class Canvas(QWidget):
                 c.setRgb(*(int(v) for v in mixed))
         return lit, shade
 
+    def number_color(self, element, faded):
+        """Near-black on light balls (H, F, metals), near-white on dark ones:
+        whichever contrasts with the ball's lit colour (relative luminance)."""
+        lit, _ = self._atom_colors(element, faded)
+        rgb = np.array(lit.getRgbF()[:3])
+        linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        luminance = linear @ [0.2126, 0.7152, 0.0722]
+        return QColor('#151515' if luminance > 0.18 else '#f6f1e6')
+
     def _translucent_layer(self, painter, rect, draw):
         """Paint ``draw`` opaquely into a layer, then lay the layer down
         translucently: overlapping parts (shading, rims) keep their look instead
@@ -453,7 +462,7 @@ class Canvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawEllipse(point(centre), r + rim_width + 2.5, r + rim_width + 2.5)
         if self.show['numbers']:
-            painter.setPen(QColor(self.theme.ink if not faded else self.theme.muted))
+            painter.setPen(self.number_color(atom.element, faded))
             font = QFont('DejaVu Sans', max(7, int(r * 0.42)))
             font.setBold(True)
             painter.setFont(font)
