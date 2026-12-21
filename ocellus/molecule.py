@@ -29,7 +29,7 @@ class Molecule:
     the reference.
     """
 
-    SNAP = 0.15         # Å: locked mode snaps atoms this close onto symmetry elements
+    SNAP = 0.5          # Å: an atom whose image comes this close snaps onto the element (locked)
     CENTRE_SNAP = 0.4   # Å: atoms this close to the centre snap onto it (a sphere)
     UNDO_DEPTH = 200
     BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
@@ -368,16 +368,17 @@ class Molecule:
     def force_group(self, name):
         """Read the unique atoms of the current Qray block in group ``name`` and
         lock it, as Qray would read the block with another ``group`` line: each
-        unique atom near a symmetry element of the new group is snapped onto
-        it, the orbits are expanded, and a unique atom that lands on an image of
-        an earlier one is dropped.  Returns the largest snapping distance (Å)."""
+        unique atom whose images come closer than SNAP is snapped onto the
+        element, the orbits are expanded, and a unique atom closer than SNAP to
+        an image of an earlier one (same label) is dropped.
+        Returns the largest snapping distance (Å)."""
         uniques = self._unique_atoms_in_frame()
         ops = pg.standard_operations(name)
         kept, images, moved = [], [], 0.0
         for atom in uniques:
             x = sym.project_to_site(atom.position, ops, self.SNAP)
-            if any(a.label == atom.label and np.linalg.norm(x - q) < sym.MERGE_TOL
-                   for a, q in images):
+            if any(a.label == atom.label and np.linalg.norm(x - q) < self.SNAP
+                   for a, q in images):     # consolidate: closer than SNAP is one atom
                 continue
             moved = max(moved, float(np.linalg.norm(x - atom.position)))
             kept.append(atom.moved_to(x))

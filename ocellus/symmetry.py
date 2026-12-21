@@ -194,10 +194,20 @@ def symmetrize(positions, perms, operations):
 
 
 def project_to_site(position, operations, snap):
-    """Average over the operations that move ``position`` less than ``snap``:
-    snaps a point near a symmetry element onto it."""
-    fixing = [g for g in operations if np.linalg.norm(g @ position - position) < snap]
-    return np.mean([g @ position for g in fixing], axis=0)
+    """Snap a point near symmetry elements onto them: while an operation moves
+    it by less than ``snap`` (its image is that close), project it onto the
+    nearest such element, keeping the ones it already sits on.  The projector
+    onto the common element of a set of operations is the mean of the group
+    they generate."""
+    position = np.asarray(position, float)
+    chosen, x = [np.eye(3)], position
+    while True:
+        moves = [(np.linalg.norm(g @ x - x), k) for k, g in enumerate(operations)]
+        near = [(d, k) for d, k in moves if 1e-9 < d < snap]
+        if not near:
+            return x
+        chosen.append(operations[min(near)[1]])
+        x = np.mean(pg.close_group(chosen, tol=1e-6), axis=0) @ position
 
 
 def expand(unique, operations, merge=MERGE_TOL):

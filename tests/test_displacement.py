@@ -45,23 +45,31 @@ def test_noisy_methane_snaps_into_td_within_the_tolerance():
 # Forcing reads the unique atoms in the new group (as Qray reads a block with
 # another group line).  Orbit sizes by hand: |G| / |site group|.
 def test_force_reads_the_unique_atoms_in_the_new_group():
-    """Water's block in Oh: O at the origin (site Oh: 48/48 = 1), H in the
-    plane x = 0 (site Cs: 48/2 = 24)."""
+    """Water's block in Oh: O at the origin (site Oh: 48/48 = 1).  H at
+    (0, 0.7572, 0.5865) is 0.12 Å from the plane y = z, its image 0.24 Å away,
+    so it snaps to (0, 0.672, 0.672): on a C2 axis, site C2v, 48/4 = 12."""
     m = molecule(presets.water())
-    assert m.choose_group('Oh') == pytest.approx(0.0, abs=1e-12)
+    moved = m.choose_group('Oh')
+    assert moved == pytest.approx((0.7572 - 0.5865) / np.sqrt(2), abs=1e-4)
     assert m.locked_group == 'Oh' and len(m.unique_atoms) == 2
-    assert [a.element for a in m.atoms].count('O') == 1 and len(m.atoms) == 25
+    assert [a.element for a in m.atoms].count('O') == 1 and len(m.atoms) == 13
 
 
 def test_cuboctahedron_from_oh_to_ih():
-    """Paul (2026-12-21): H12 in Oh to Ih froze.  The unique H (1, 1, 0) lies in
-    Ih's mirror plane z = 0: 120 / 2 = 60 atoms; and back to Oh: 12 again."""
+    """Paul (2026-12-21): H12 in Oh to Ih froze.  The unique H (1, 1, 0) is
+    within 0.5 Å of the image across an Ih C5 axis, so it snaps onto it: an
+    icosahedron (12 H at one radius, each with 5 nearest neighbours)."""
     corners = {tuple(a * b for a, b in zip(p, s)) for p in itertools.permutations((1, 1, 0))
                for s in itertools.product((1, -1), repeat=3)}
     m = molecule([Atom('H', None, np.array(c, float)) for c in sorted(corners)], lock=True)
     assert m.locked_group == 'Oh' and len(m.unique_atoms) == 1
     m.choose_group('Ih')
-    assert m.locked_group == 'Ih' and len(m.atoms) == 60
+    assert m.locked_group == 'Ih' and len(m.atoms) == 12
+    x = m.positions
+    assert np.ptp(np.linalg.norm(x, axis=1)) < 1e-9
+    d = np.linalg.norm(x[:, None] - x[None], axis=2)
+    nearest = np.sort(d, axis=1)[:, 1]
+    assert all(np.sum(np.abs(row - n) < 1e-9) == 5 for row, n in zip(d, nearest))
     m.undo()
     assert m.locked_group == 'Oh' and len(m.atoms) == 12
 
@@ -297,3 +305,17 @@ def test_centre_snaps_within_a_sphere():
     m.choose_group('C3v')                                     # no fixed point: the axis
     m.add_atom(Atom('N', None, [0.2, -0.1, 0.3]))
     assert len(m.atoms) == 1 and np.allclose(m.atoms[0].position, [0, 0, 0.3])
+
+
+def test_images_closer_than_half_an_angstrom_merge():
+    """Paul (2026-12-22): no clusters of images around an axis.  0.2 Å off the
+    C3 axis the images are 0.2·√3 = 0.35 Å apart: the atom snaps onto the axis."""
+    m = molecule([])
+    m.choose_group('C3v')
+    m.add_atom(Atom('H', None, [0.2, 0.0, 1.0]))
+    assert len(m.atoms) == 1 and np.allclose(m.atoms[0].position, [0, 0, 1.0])
+    # 0.4 Å off the axis at 90°: the σv at 60° and 120° are 0.2 Å away (images
+    # 0.4 Å); onto the nearer one, then the other's image is 0.6 Å away: 3 atoms
+    m.add_atom(Atom('H', None, [0.0, 0.4, 2.0]))
+    assert len(m.atoms) == 4
+    assert np.linalg.norm(m.atoms[1].position[:2]) == pytest.approx(0.4 * np.cos(np.pi / 6))
