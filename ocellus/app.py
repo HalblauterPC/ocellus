@@ -272,13 +272,16 @@ class MainWindow(QMainWindow):
 
     def choose_group(self, name):
         """The group list: describe in a subgroup, or force a group (build mode)."""
+        count = len(self.molecule.atoms)
         moved = self.molecule.choose_group(name)
-        if moved is None:
-            self.statusBar().showMessage(f'cannot force {name}: the atoms are too far from it',
-                                         5000)
-            self.panel.refresh()
-        elif moved > 1e-6:
-            self.statusBar().showMessage(f'forced {name}: atoms moved up to {moved:.3f} Å', 6000)
+        if self.molecule.locked_group == name and not self.molecule.displacing:
+            atoms, unique = len(self.molecule.atoms), len(self.molecule.unique_atoms)
+            message = f'{name}: {unique} unique atoms, {atoms} atoms'
+            if atoms != count:
+                message += f' (were {count})'
+            if moved > 1e-6:
+                message += f'; snapped up to {moved:.3f} Å onto symmetry elements'
+            self.statusBar().showMessage(message, 6000)
             self.canvas.fit()
 
     def _lock(self, on):

@@ -32,7 +32,6 @@ class Molecule:
     SNAP = 0.15         # Å: locked mode snaps atoms this close onto symmetry elements
     UNDO_DEPTH = 200
     BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
-    FORCE_MAX_TOL = 1.0     # Å: forcing a group gives up beyond this tolerance
     DISPLACEMENT_TOL = 1e-4     # Å: detection tolerance against an exact reference
 
     def __init__(self):
@@ -323,40 +322,88 @@ class Molecule:
 
     # --------------------------------------------------------------- symmetry
     def choose_group(self, name):
-        """Describe the geometry in ``name`` if it fits, else force it (build mode).
-        Returns how far the atoms moved (Å), or None if the group cannot be forced."""
+        """Describe the geometry in ``name`` (build mode): if the atoms fit it
+        within the tolerance they are snapped into it (and stay locked if they
+        were); else the Qray block is read in ``name`` (force_group).
+        Returns how far the atoms moved (Å)."""
         if self.displacing:
             self.chosen_group, self.frame_index = name, 0
             self.changed()
+            return 0.0
+        if name == self.locked_group:
             return 0.0
         if not self.locked_group and name in self.analysis().group_choices:
             self.chosen_group, self.frame_index = name, 0
             self.changed()
             return 0.0
+        if self.atoms:      # the atoms fit the group within the tolerance: snap them in
+            fitted = self._fitted_into(name)
+            if fitted is not None:
+                result, positions = fitted
+                moved = float(np.linalg.norm(positions - self.positions, axis=1).max())
+                if self.locked_group or moved > 1e-9:
+                    self.push_undo()
+                    for atom, x in zip(self.atoms, positions):
+                        atom.position = x
+                    self._lock_into(result)
+                else:
+                    self.chosen_group, self.frame_index = name, 0
+                self.changed()
+                return moved
         return self.force_group(name)
 
     def force_group(self, name):
-        """Move the atoms into group ``name`` (in its standard frame) and lock it.
-        The tolerance grows until the group is found; an empty molecule just
-        locks.  Returns the largest distance an atom moved, or None."""
-        if not self.atoms:
-            self.push_undo()
-            self.locked_group, self.unique_atoms = name, []
-            self._expand()
-            self.changed()
-            return 0.0
-        found = self._symmetrized_into(name)
-        if found is None:
-            return None
-        result, positions = found
-        moved = np.linalg.norm(positions - self.positions, axis=1).max()
-        coords = standard_coordinates(positions, result)
+        """Read the unique atoms of the current Qray block in group ``name`` and
+        lock it, as Qray would read the block with another ``group`` line: each
+        unique atom near a symmetry element of the new group is snapped onto
+        it, the orbits are expanded, and a unique atom that lands on an image of
+        an earlier one is dropped.  Returns the largest snapping distance (Å)."""
+        uniques = self._unique_atoms_in_frame()
+        ops = pg.standard_operations(name)
+        kept, images, moved = [], [], 0.0
+        for atom in uniques:
+            x = sym.project_to_site(atom.position, ops, self.SNAP)
+            if any(a.label == atom.label and np.linalg.norm(x - q) < sym.MERGE_TOL
+                   for a, q in images):
+                continue
+            moved = max(moved, float(np.linalg.norm(x - atom.position)))
+            kept.append(atom.moved_to(x))
+            images += [(atom, q) for _, q, _, _ in sym.expand([(None, x)], ops)]
         self.push_undo()
-        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        self.unique_atoms = kept
         self.locked_group, self.chosen_group, self.frame_index = name, None, 0
         self._expand()
         self.changed()
-        return float(moved)
+        return moved
+
+    def _fitted_into(self, name):
+        """(analysis, positions): the atoms symmetrized into group ``name`` if
+        it fits them within the tolerance, else None."""
+        centroid = self.positions.mean(0)
+        centred = self.positions - centroid
+        labels = [a.label for a in self.atoms]
+        fit = sym.fit_group(centred, labels, name, self.tol)
+        if fit is None:
+            return None
+        positions = centroid + sym.symmetrize(centred, *reversed(fit))
+        result = analyze([a.moved_to(x) for a, x in zip(self.atoms, positions)], self.tol, name)
+        if result.perms is None or result.description_group != name:
+            return None
+        return result, positions
+
+    def _unique_atoms_in_frame(self):
+        """The unique atoms of the Qray block (copies), in the standard frame of
+        the current group; without a valid group all atoms, centred."""
+        if self.locked_group and not self.displacing:
+            return [copy.deepcopy(a) for a in self.unique_atoms]
+        if not self.atoms:
+            return []
+        result = self.analysis()
+        if result.perms is None:
+            centre = self.positions.mean(0)
+            return [a.moved_to(a.position - centre) for a in self.atoms]
+        coords = standard_coordinates(self.positions, result)
+        return [self.atoms[u].moved_to(coords[u]) for u in result.unique]
 
     def next_frame(self):
         self.frame_index += 1
@@ -365,23 +412,6 @@ class Molecule:
     def set_tolerance(self, tol):
         self.tol = tol
         self.changed()
-
-    def _symmetrized_into(self, name):
-        """(analysis, positions): the atoms moved into group ``name``, or None.
-        The fitting tolerance grows until the group fits."""
-        labels = [a.label for a in self.atoms]
-        centroid = self.positions.mean(0)
-        centred = self.positions - centroid
-        tol = self.tol
-        while tol <= self.FORCE_MAX_TOL:
-            fit = sym.fit_group(centred, labels, name, tol)
-            if fit is not None:
-                y = centroid + sym.symmetrize(centred, *reversed(fit))
-                result = analyze([a.moved_to(x) for a, x in zip(self.atoms, y)], self.tol, name)
-                if result.perms is not None and result.description_group == name:
-                    return result, y
-            tol *= 1.4
-        return None
 
     def lock(self, on):
         """Switch locked mode; locking needs a geometry that fits the group.
@@ -393,7 +423,8 @@ class Molecule:
         if bool(on) == bool(self.locked_group):
             return True
         if on and not self.atoms:
-            return self.force_group('C1') is not None
+            self.force_group('C1')
+            return True
         if not on:
             self.push_undo()
             self.locked_group = self.chosen_group = None
@@ -403,12 +434,16 @@ class Molecule:
         if result.perms is None:
             return False
         self.push_undo()
-        coords = standard_coordinates(self.positions, result)
-        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
-        self.locked_group = result.description_group
-        self._expand()
+        self._lock_into(result)
         self.changed()
         return True
+
+    def _lock_into(self, result):
+        """Lock the group of ``result`` (an analysis of the current atoms)."""
+        coords = standard_coordinates(self.positions, result)
+        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        self.locked_group, self.chosen_group, self.frame_index = result.description_group, None, 0
+        self._expand()
 
     # ------------------------------------------------------ displacement mode
     def enter_displacement(self):

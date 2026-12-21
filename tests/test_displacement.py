@@ -3,6 +3,8 @@
 Oracles: kernels of the irreps derived by hand from the character tables, and
 the group the detection finds against the operations that leave the
 displacement invariant (linear algebra, no detection)."""
+import itertools
+
 import numpy as np
 import pytest
 
@@ -28,24 +30,50 @@ def orbit_of(m, element):
 
 
 # --------------------------------------------------------------- build mode
-def test_force_higher_group_on_distorted_methane():
+def test_noisy_methane_snaps_into_td_within_the_tolerance():
     rng = np.random.default_rng(3)
     atoms = presets.methane()
     for a in atoms:
         a.position = a.position + rng.normal(0, 0.03, 3)
     m = molecule(atoms)
-    m.set_tolerance(0.01)
-    assert m.analysis().description_group != 'Td'
+    m.set_tolerance(0.15)
     moved = m.choose_group('Td')
-    assert moved is not None and 0.01 < moved < 0.15
-    assert m.locked_group == 'Td' and m.analysis().description_group == 'Td'
-    assert len(m.atoms) == 5
+    assert 0.01 < moved < 0.15
+    assert m.locked_group == 'Td' and len(m.atoms) == 5
 
 
-def test_force_impossible_group_fails():
+# Forcing reads the unique atoms in the new group (as Qray reads a block with
+# another group line).  Orbit sizes by hand: |G| / |site group|.
+def test_force_reads_the_unique_atoms_in_the_new_group():
+    """Water's block in Oh: O at the origin (site Oh: 48/48 = 1), H in the
+    plane x = 0 (site Cs: 48/2 = 24)."""
     m = molecule(presets.water())
-    assert m.force_group('Oh') is None
-    assert m.locked_group is None
+    assert m.choose_group('Oh') == pytest.approx(0.0, abs=1e-12)
+    assert m.locked_group == 'Oh' and len(m.unique_atoms) == 2
+    assert [a.element for a in m.atoms].count('O') == 1 and len(m.atoms) == 25
+
+
+def test_cuboctahedron_from_oh_to_ih():
+    """Paul (2026-12-21): H12 in Oh to Ih froze.  The unique H (1, 1, 0) lies in
+    Ih's mirror plane z = 0: 120 / 2 = 60 atoms; and back to Oh: 12 again."""
+    corners = {tuple(a * b for a, b in zip(p, s)) for p in itertools.permutations((1, 1, 0))
+               for s in itertools.product((1, -1), repeat=3)}
+    m = molecule([Atom('H', None, np.array(c, float)) for c in sorted(corners)], lock=True)
+    assert m.locked_group == 'Oh' and len(m.unique_atoms) == 1
+    m.choose_group('Ih')
+    assert m.locked_group == 'Ih' and len(m.atoms) == 60
+    m.undo()
+    assert m.locked_group == 'Oh' and len(m.atoms) == 12
+
+
+def test_higher_group_drops_unique_atoms_that_became_images():
+    """Methane described in C2v has two H orbits; in Td they are one."""
+    m = molecule(presets.methane())
+    m.choose_group('C2v')
+    m.lock(True)
+    assert len(m.unique_atoms) == 3
+    m.choose_group('Td')
+    assert len(m.unique_atoms) == 2 and len(m.atoms) == 5
 
 
 def test_empty_molecule_takes_any_group():
