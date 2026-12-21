@@ -109,12 +109,13 @@ class Panel(QWidget):
         self.group_menu = QMenu(self.group_button)
         self.group_button.setMenu(self.group_menu)
         self.frame_button = QPushButton('⟳ frame')
-        self.frame_button.setToolTip('Next equivalent orientation of the standard frame')
+        self.frame_button.setToolTip('Next equivalent orientation of the standard frame  [5]')
         self.frame_button.clicked.connect(self.molecule.next_frame)
         self.tolerance = QDoubleSpinBox(decimals=3, minimum=0.001, maximum=0.8, singleStep=0.01)
         self.tolerance.setValue(self.molecule.tol)
         self.tolerance.setButtonSymbols(QAbstractSpinBox.NoButtons)    # wheel and arrows
         self.tolerance.setToolTip('Tolerance of the symmetry detection')
+        self.tolerance.setKeyboardTracking(False)    # applied on Enter, not per keystroke
         self.tolerance.valueChanged.connect(self.molecule.set_tolerance)
         layout.addLayout(self._row(QLabel('describe in'), self.group_button, self.frame_button,
                                    None, QLabel('tol Å'), self.tolerance))

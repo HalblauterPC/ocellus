@@ -336,10 +336,10 @@ def test_atom_numbers_contrast_with_the_ball(window):
 
 
 def test_image_style_shortcuts_and_u_toggles(window):
-    """Paul (2026-12-22): U only switched on; the other styles had no keys."""
+    """Paul (2026-12-22): U only switched on; keys 1-4 for the styles."""
     actions = window.image_actions
     assert [actions[k].shortcut().toString() for k in ('faded', 'translucent', 'same', 'hidden')] \
-        == ['1', '2', '3', 'U']
+        == ['1', '2', '3', '4']
     actions['translucent'].trigger()
     assert window.canvas.show['images'] == 'translucent'
     actions['hidden'].trigger()

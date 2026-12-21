@@ -105,14 +105,19 @@ def detect_operations(positions, labels, tol=0.1):
             if n <= 2 * pg.MAX_AXIS_ORDER and matcher.is_symmetry(pg.improper_rotation(d, n)):
                 found.append(pg.improper_rotation(d, n))
                 break
-    elements = [(matcher.permutation(g, 1.5 * tol), np.linalg.det(g) > 0) for g in found]
-    elements = [e for e in elements if e[0] is not None]
+    elements = {}       # (permutation, proper): distinct, bijective only
+    for g in found:
+        p = matcher.permutation(g, 1.5 * tol)
+        if p is not None and len(set(p.tolist())) == len(p):
+            elements.setdefault((tuple(p.tolist()), bool(np.linalg.det(g) > 0)), None)
+    elements = list(elements)
     group = exact_group(positions, elements, 1.5 * tol)
     if group is None:   # some operations don't fit together: add them one by one
-        kept = elements[:1]
+        kept, closed = elements[:1], set(_close_elements(elements[:1]))
         for e in elements[1:]:
-            if exact_group(positions, kept + [e], 1.5 * tol) is not None:
+            if e not in closed and exact_group(positions, kept + [e], 1.5 * tol) is not None:
                 kept.append(e)
+                closed = set(_close_elements(kept))
         group = exact_group(positions, kept, 1.5 * tol)
     return group
 
@@ -122,6 +127,8 @@ def _close_elements(elements, limit=240):
     g x_i = x_p(i), so the product g h has the permutation p_g[p_h]."""
     group = {(tuple(range(len(elements[0][0]))), True)}
     group |= {(tuple(int(i) for i in p), bool(proper)) for p, proper in elements}
+    if len(group) > limit:
+        return None
     frontier = list(group)
     while frontier:
         new = []
@@ -131,8 +138,8 @@ def _close_elements(elements, limit=240):
                     if product not in group:
                         group.add(product)
                         new.append(product)
-        if len(group) > limit:
-            return None
+                        if len(group) > limit:      # wrong permutations: a huge group
+                            return None
         frontier = new
     return sorted(group, key=lambda e: (e[0] != tuple(range(len(e[0]))), not e[1]))
 

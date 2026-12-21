@@ -191,9 +191,15 @@ class Molecule:
 
     def add_atom(self, atom):
         """Add an atom (in locked mode: its orbit).  Returns the new atom's index,
-        or None in displacement mode, which never creates atoms."""
+        or None in displacement mode, which never creates atoms.  Placed closer
+        than SNAP to an atom with the same label, it merges into that one (whose
+        index is returned)."""
         if self.displacing:
             return None
+        position = self._snap(atom.position) if self.locked_group else atom.position
+        twin = self._same_atom_near(atom.label, position)
+        if twin is not None:
+            return twin
         self.push_undo()
         if self.locked_group:
             self.unique_atoms.append(atom.moved_to(self._snap(atom.position)))
@@ -204,6 +210,35 @@ class Molecule:
             index = len(self.atoms) - 1
         self.changed()
         return index
+
+    def _same_atom_near(self, label, position, exclude=()):
+        """Index of the nearest atom with ``label`` closer than SNAP, or None."""
+        best = None
+        for i, a in enumerate(self.atoms):
+            d = np.linalg.norm(a.position - position)
+            if i not in exclude and a.label == label and d < self.SNAP and (
+                    best is None or d < best[0]):
+                best = (d, i)
+        return None if best is None else best[1]
+
+    def merge_moved(self, indices):
+        """Free build mode, after a drag: a moved atom closer than SNAP to another
+        atom with the same label merges into it.  Returns the moved atoms'
+        indices afterwards (merged ones as their partner)."""
+        if self.locked_group or self.displacing:
+            return list(indices)
+        moved = set(indices)
+        merged = {}
+        for i in indices:
+            twin = self._same_atom_near(self.atoms[i].label, self.atoms[i].position, moved)
+            if twin is not None:
+                merged[i] = twin
+        if not merged:
+            return list(indices)
+        self.delete(merged)          # one undo step after the drag's own
+        keep = [k for k in range(len(self.atoms) + len(merged)) if k not in merged]
+        new_index = {old: new for new, old in enumerate(keep)}
+        return list(dict.fromkeys(new_index[merged.get(i, i)] for i in indices))
 
     def move_atom(self, i, position, live=False, on_element=False, in_irrep=None):
         """Move atom i (in locked mode: its orbit; in displacement mode as the

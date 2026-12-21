@@ -835,6 +835,7 @@ class Canvas(QWidget):
         drag, rectangle = self._drag, self._selection_rectangle
         self._press = self._drag = self._rubber_band = self._selection_rectangle = None
         if drag and drag[0] == 'move':
+            self.selection = self.molecule.merge_moved(self.selection)
             self.molecule.changed()
             self.selectionChanged.emit(self.selection)
         elif drag and drag[0] == 'select':

@@ -337,3 +337,24 @@ def test_images_closer_than_half_an_angstrom_merge():
     m.add_atom(Atom('H', None, [0.0, 0.4, 2.0]))
     assert len(m.atoms) == 4
     assert np.linalg.norm(m.atoms[1].position[:2]) == pytest.approx(0.4 * np.cos(np.pi / 6))
+
+
+def test_free_mode_merges_close_atoms():
+    """Paul (2026-12-22): merging atoms in free mode was too hard."""
+    m = molecule(presets.water())
+    n = len(m.atoms)
+    assert m.add_atom(Atom('H', None, m.atoms[1].position + [0.3, 0, 0])) == 1   # merged
+    assert len(m.atoms) == n
+    m.add_atom(Atom('H', None, [0.0, 0.0, 3.0]))                                # far: new
+    assert len(m.atoms) == n + 1
+    m.atoms[3].position = m.atoms[2].position + [0.2, 0.1, 0]                   # dragged
+    assert m.merge_moved([3]) == [2] and len(m.atoms) == n
+    m.undo()
+    assert len(m.atoms) == n + 1
+
+
+def test_locked_mode_merges_a_new_orbit_onto_an_existing_one():
+    m = molecule(presets.ammonia(), lock=True)
+    h = m.atoms[2].position
+    assert m.add_atom(Atom('H', None, h + [0.1, 0.1, 0.1])) is not None
+    assert len(m.atoms) == 4

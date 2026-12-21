@@ -44,7 +44,7 @@ IMAGE_STYLES = {   # canvas.show['images']: menu text
     'same': 'Images in full colour (for figures)',
     'hidden': 'Asymmetric unit only',
 }
-IMAGE_SHORTCUTS = {'faded': '1', 'translucent': '2', 'same': '3', 'hidden': 'U'}
+IMAGE_SHORTCUTS = {'faded': '1', 'translucent': '2', 'same': '3', 'hidden': '4'}
 VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
     'planes': ('Mirror planes σ', 'P'),
     'axes': ('Rotation axes Cₙ', 'A'),
@@ -205,6 +205,7 @@ class MainWindow(QMainWindow):
             self._menu_action(menu, text, lambda on, k=key: self._toggle_view(k, on), shortcut,
                               checkable=True, checked=self.canvas.show[key])
         menu.addSeparator()
+        self._menu_action(menu, 'Next frame of the unit cell', self._next_frame, '5')
         self._menu_action(menu, 'Fit the molecule', self.canvas.fit, 'F')
         self._menu_action(menu, 'Dark mode', self._toggle_dark, 'Ctrl+D', checkable=True,
                           checked=self.theme is DARK)
@@ -216,8 +217,12 @@ class MainWindow(QMainWindow):
         button.setMenu(menu)
         return button
 
+    def _next_frame(self):
+        if self.panel.frame_button.isEnabled():
+            self.molecule.next_frame()
+
     def _image_style_chosen(self, style):
-        """Menu or shortcut; the asymmetric unit (U) toggles back to the last style."""
+        """Menu or shortcut; the asymmetric unit (4) toggles back to the last style."""
         if style == 'hidden' and self.canvas.show['images'] == 'hidden':
             style = self._shown_style
         self._set_image_style(style)

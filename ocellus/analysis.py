@@ -59,8 +59,11 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None)
     description_labels = [a.label for a in atoms]
     result.centre = positions.mean(0)
     centred = positions - result.centre
-    result.electronic_group, _ = sym.detect_group(
-        centred, [a.electronic_label for a in atoms], tol)
+    electronic_labels = [a.electronic_label for a in atoms]
+    electronic = sym.detect_group(centred, electronic_labels, tol)
+    result.electronic_group = electronic[0]
+    # without isotopes and ghosts both groups are the same: detect once
+    same = electronic if electronic_labels == description_labels else None
     if locked_group:
         result.highest_description_group = result.description_group = locked_group
         result.group_choices = [locked_group]
@@ -69,7 +72,7 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None)
         operations = pg.standard_operations(locked_group)
     else:
         operations = _choose_group_and_frame(result, centred, description_labels, tol,
-                                             chosen_group, frame_index)
+                                             chosen_group, frame_index, same)
     result.operations = operations
     perms = sym.permutations(centred, description_labels, operations, 2.5 * tol)
     if perms is None:
@@ -95,8 +98,9 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None)
     return result
 
 
-def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_index):
-    highest, highest_ops = sym.detect_group(centred, labels, tol)
+def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_index,
+                            detected=None):
+    highest, highest_ops = detected or sym.detect_group(centred, labels, tol)
     result.highest_description_group = highest
     infinite = highest in INFINITE_GROUPS
     if infinite:
