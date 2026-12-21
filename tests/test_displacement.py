@@ -284,3 +284,16 @@ def test_group_move_locked_moves_each_orbit_once():
     assert len(m.atoms) == 5
     assert np.isclose(np.linalg.norm(m.atoms[new[0]].position - m.atoms[new[1]].position), before)
     assert m.analysis().description_group == 'C3v'
+
+
+def test_centre_snaps_within_a_sphere():
+    """Paul (2026-12-21): setting an atom to the centre was almost impossible."""
+    m = molecule([])
+    m.choose_group('Td')
+    m.add_atom(Atom('C', None, [0.2, 0.15, -0.25]))          # 0.36 Å from the centre
+    assert len(m.atoms) == 1 and np.allclose(m.atoms[0].position, 0)
+    assert np.allclose(m.snap_to_element([0.25, -0.2, 0.1]), 0)
+    m = molecule([])
+    m.choose_group('C3v')                                     # no fixed point: the axis
+    m.add_atom(Atom('N', None, [0.2, -0.1, 0.3]))
+    assert len(m.atoms) == 1 and np.allclose(m.atoms[0].position, [0, 0, 0.3])

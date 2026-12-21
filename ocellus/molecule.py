@@ -30,6 +30,7 @@ class Molecule:
     """
 
     SNAP = 0.15         # Å: locked mode snaps atoms this close onto symmetry elements
+    CENTRE_SNAP = 0.4   # Å: atoms this close to the centre snap onto it (a sphere)
     UNDO_DEPTH = 200
     BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
     DISPLACEMENT_TOL = 1e-4     # Å: detection tolerance against an exact reference
@@ -174,7 +175,17 @@ class Molecule:
                    default=None)
 
     def _snap(self, position):
-        return sym.project_to_site(position, pg.standard_operations(self.locked_group), self.SNAP)
+        ops = pg.standard_operations(self.locked_group)
+        position = np.asarray(position, float)
+        if np.linalg.norm(position) < self.CENTRE_SNAP:
+            return self._onto_centre(ops, position)
+        return sym.project_to_site(position, ops, self.SNAP)
+
+    @staticmethod
+    def _onto_centre(ops, x):
+        """x projected onto what every operation fixes: the centre point, or the
+        axis (Cn, Cnv) or plane (Cs) when the group has no fixed point."""
+        return np.mean(ops, axis=0) @ x
 
     def add_atom(self, atom):
         """Add an atom (in locked mode: its orbit).  Returns the new atom's index,
@@ -272,6 +283,8 @@ class Molecule:
         else the nearest one."""
         centre, ops, _ = self._symmetry()
         x = np.asarray(position, float) - centre
+        if len(ops) > 1 and np.linalg.norm(x) < self.CENTRE_SNAP:
+            return centre + self._onto_centre(ops, x)
         candidates = []          # (dimension of the element, distance, point)
         for g in ops[1:]:
             powers, h = [np.eye(3)], g
