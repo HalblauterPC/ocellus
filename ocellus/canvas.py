@@ -71,7 +71,8 @@ class Canvas(QWidget):
         self.view_centre = np.zeros(3)      # Å
         self.tool = 'rotate'
         self.brush = Atom('C')              # what the draw tool places
-        # images: 'faded' (mixed with the paper), 'translucent', or 'same' (as the unique atoms)
+        # images: 'faded' (mixed with the paper), 'translucent', 'same' (as the unique
+        # atoms), or 'hidden' (the asymmetric unit only)
         self.show = dict(planes=False, axes=False, inversion=False, numbers=False,
                          images='faded')
         self.selection: list[int] = []
@@ -131,7 +132,20 @@ class Canvas(QWidget):
         screen, depth = self.project(self.molecule.positions)
         radius = np.array([ball_radius(a.element) for a in atoms]) * self.zoom
         hits = np.where(np.hypot(screen[:, 0] - x, screen[:, 1] - y) <= radius + 2)[0]
+        hits = np.setdiff1d(hits, list(self.hidden_atoms()))
         return int(hits[np.argmax(depth[hits])]) if len(hits) else None
+
+    def hidden_atoms(self):
+        """The symmetry images, when only the asymmetric unit is shown."""
+        if self.show['images'] != 'hidden' or not self.molecule.atoms:
+            return set()
+        try:
+            result = self.molecule.analysis()
+        except Exception:        # a half-edited molecule shows everything
+            return set()
+        if result.perms is None or len(result.orbit) != len(self.molecule.atoms):
+            return set()
+        return set(range(len(self.molecule.atoms))) - set(result.unique)
 
     # -------------------------------------------------------------- painting
     def paintEvent(self, event):
@@ -311,11 +325,14 @@ class Canvas(QWidget):
             orbits = {result.orbit[i] for i in self.selection if i < len(result.orbit)}
             self._orbit_mates = {i for i in range(len(atoms))
                                  if result.orbit[i] in orbits and i not in self.selection}
+        hidden = self.hidden_atoms()
         prims = [(depth[i], 2, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
-                 for i in range(len(atoms))]
+                 for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
             prims += self._displacement_primitives(screen)
         for i, j in self.molecule.bonds():
+            if i in hidden or j in hidden:
+                continue
             stick = self._visible_stick(positions[i], positions[j], atoms[i], atoms[j])
             if stick is not None:
                 ends, mid_depth = stick
@@ -777,7 +794,8 @@ class Canvas(QWidget):
         screen, _ = self.project(self.molecule.positions)
         lo, hi = np.minimum(corner, other), np.maximum(corner, other)
         inside = np.all((screen >= lo) & (screen <= hi), axis=1)
-        return [int(i) for i in np.where(inside)[0]]
+        hidden = self.hidden_atoms()
+        return [int(i) for i in np.where(inside)[0] if i not in hidden]
 
     def _placement(self, start, x, y, dragged, modifiers):
         """Where the draw tool puts an atom: at the cursor (in the plane through

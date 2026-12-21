@@ -158,11 +158,27 @@ def test_orbit_tree(window):
     assert len(window.canvas._orbit_mates) == 3            # its images get a ring
 
 
-@pytest.mark.parametrize('style', ['faded', 'translucent', 'same'])
+@pytest.mark.parametrize('style', ['faded', 'translucent', 'same', 'hidden'])
 def test_image_styles_paint(window, style):
     window.load_preset('Benzene (D6h)')
     window._set_image_style(style)
     assert not window.canvas.grab().isNull()
+
+
+def test_asymmetric_unit_only(window):
+    """Benzene (D6h): one C and one H stay; images can't be picked or boxed."""
+    window.load_preset('Benzene (D6h)')
+    canvas, molecule = window.canvas, window.molecule
+    window._set_image_style('hidden')
+    unique = set(molecule.analysis().unique)
+    assert len(unique) == 2 and canvas.hidden_atoms() == set(range(12)) - unique
+    big = 10 * max(canvas.width(), canvas.height())
+    assert set(canvas.atoms_in_rectangle((-big, -big), (big, big))) == unique
+    screen, _ = canvas.project(molecule.positions)
+    image = min(canvas.hidden_atoms())
+    assert canvas.atom_at(*screen[image]) in unique | {None}
+    window._set_image_style('faded')
+    assert canvas.hidden_atoms() == set()
 
 
 def test_one_export_dialog(window, tmp_path, monkeypatch):

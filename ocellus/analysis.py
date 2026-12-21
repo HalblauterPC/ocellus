@@ -18,6 +18,7 @@ from . import symmetry as sym
 
 # Rotations by π about x, y, z (and the identity).  They map every standard
 # group onto itself, so F and D @ F are equally good standard frames.
+INFINITE_GROUPS = ('Kh', 'D∞h', 'C∞v')
 SIGN_FLIPS = [np.diag(d) for d in ((1, 1, 1.), (1, -1, -1.), (-1, 1, -1.), (-1, -1, 1.))]
 
 
@@ -97,22 +98,55 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None)
 def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_index):
     highest, highest_ops = sym.detect_group(centred, labels, tol)
     result.highest_description_group = highest
-    # every standard group that fits into the highest one
-    choices = [name for name in pg.group_names()
-               if len(highest_ops) % len(pg.standard_operations(name)) == 0
-               and pg.find_frames(highest_ops, name, first=True)]
+    infinite = highest in INFINITE_GROUPS
+    if infinite:
+        # highest_ops is only the abelian stand-in (D2h or C2v): test every
+        # group directly, so a lone atom takes Td and a linear molecule D6h
+        fitting = _fitting_frames_infinite(centred, labels, tol)
+        choices = list(fitting)
+        default = pg.name_group(highest_ops)
+    else:   # every standard group that fits into the highest one
+        choices = [name for name in pg.group_names()
+                   if len(highest_ops) % len(pg.standard_operations(name)) == 0
+                   and pg.find_frames(highest_ops, name, first=True)]
+        default = highest
     result.group_choices = choices or ['C1']
-    for name in (chosen_group, highest, result.group_choices[0]):
+    for name in (chosen_group, default, result.group_choices[0]):
         if name in result.group_choices:
             result.description_group = name
             break
-    frames = pg.find_frames(highest_ops, result.description_group) or [np.eye(3)]
+    if infinite:
+        frames = list(fitting.get(result.description_group, [np.eye(3)]))
+    else:
+        frames = pg.find_frames(highest_ops, result.description_group) or [np.eye(3)]
     result.frame_count = len(frames)
     # frame 0 is the one closest to the current orientation
     frames.sort(key=lambda f: -max(np.trace(d @ f) for d in SIGN_FLIPS))
     result.frame = frames[frame_index % len(frames)]
     return np.array([result.frame.T @ m @ result.frame
                      for m in pg.standard_operations(result.description_group)])
+
+
+def _fitting_frames_infinite(centred, labels, tol):
+    """{group: frames} for a lone atom (any frame) or a linear molecule, whose
+    groups are the finite subgroups of D∞h or C∞v.  Two frames cover them: the
+    axis along z (Cn, Cnv, Dnh, ...) and along x (a C2 perpendicular to it, a
+    plane containing it)."""
+    if len(centred) < 2:
+        frames = [np.eye(3)]
+    else:
+        axis = pg.sign_normalized(np.linalg.svd(centred)[2][0])
+        other = pg.unit(np.cross(axis, pg.X_AXIS if abs(axis[0]) < 0.9 else pg.Y_AXIS))
+        frames = [np.array([other, np.cross(axis, other), axis]),
+                  np.array([axis, other, np.cross(axis, other)])]
+    matcher = sym.AtomMatcher(centred, labels, tol)
+    fitting = {}
+    for name in pg.group_names():
+        found = [f for f in frames
+                 if all(matcher.is_symmetry(f.T @ g @ f) for g in pg.standard_generators(name))]
+        if found:
+            fitting[name] = found
+    return fitting
 
 
 def _site_groups_and_irreps(result):

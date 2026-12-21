@@ -2,8 +2,10 @@
 import numpy as np
 import pytest
 
+from ocellus import pointgroups as pg
 from ocellus import presets
 from ocellus.analysis import analyze, standard_coordinates
+from ocellus.elements import Atom
 from ocellus.io import read_qray, write_qray
 from ocellus.molecule import Molecule
 
@@ -95,6 +97,43 @@ def test_locked_editing_moves_whole_orbits():
     free = Molecule()
     free.set_atoms(m.atoms)
     assert free.analysis().description_group == 'C3v'
+
+
+# Finite subgroups of the infinite groups, by hand (n ≤ 8): a lone atom has
+# every group; D∞h has all axial groups (Cn, Cnv, Cnh, Dn, Dnh, Dnd, S2n), Ci,
+# Cs, C1 but no cubic one; C∞v only Cn, Cnv, Cs, C1.
+AXIAL = {f'{f}{n}{s}' for n in range(2, 9) for f, s in
+         (('C', ''), ('C', 'v'), ('C', 'h'), ('D', ''), ('D', 'h'), ('D', 'd'))}
+D_INF_H = AXIAL | {'S4', 'S6', 'S8', 'Ci', 'Cs', 'C1'}
+C_INF_V = {f'C{n}{s}' for n in range(2, 9) for s in ('', 'v')} | {'Cs', 'C1'}
+
+
+@pytest.mark.parametrize('atoms,highest,default,choices', [
+    ([('C', 0.0)], 'Kh', 'D2h', set(pg.group_names())),
+    ([('O', -1.16), ('C', 0.0), ('O', 1.16)], 'D∞h', 'D2h', D_INF_H),
+    ([('H', -0.64), ('Cl', 0.64)], 'C∞v', 'C2v', C_INF_V),
+])
+def test_infinite_group_choices(atoms, highest, default, choices):
+    """A lone atom or a linear molecule may be described in any finite subgroup."""
+    atoms, result = run([Atom(e, position=[0, 0, z]) for e, z in atoms])
+    assert result.highest_description_group == highest
+    assert result.description_group == default
+    assert set(result.group_choices) == choices
+    for name in ('D6h', 'C4v', 'Cs', 'Td'):
+        if name in choices:
+            chosen = analyze(atoms, tol=0.05, chosen_group=name)
+            assert chosen.description_group == name and chosen.valid
+
+
+def test_lone_atom_takes_non_abelian_groups():
+    """Paul (2026-12-21): one atom at the centre fell back from Td to D2h."""
+    m = Molecule()
+    m.add_atom(Atom('C', position=[0.0, 0.0, 0.0]))
+    for name in ('Td', 'Oh', 'Ih', 'C3v'):
+        assert m.choose_group(name) == 0.0
+        assert m.analysis().description_group == name
+    m.force_group('Td')
+    assert m.choose_group('C3v') == 0.0 and m.locked_group == 'C3v'
 
 
 def test_undo_redo():

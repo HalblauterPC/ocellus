@@ -42,7 +42,9 @@ IMAGE_STYLES = {   # canvas.show['images']: menu text
     'faded': 'Images faded',
     'translucent': 'Images translucent',
     'same': 'Images in full colour (for figures)',
+    'hidden': 'Asymmetric unit only',
 }
+IMAGE_SHORTCUTS = {'hidden': 'U'}
 VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
     'planes': ('Mirror planes σ', 'P'),
     'axes': ('Rotation axes Cₙ', 'A'),
@@ -187,7 +189,7 @@ class MainWindow(QMainWindow):
         for key, text in IMAGE_STYLES.items():
             styles.addAction(self._menu_action(
                 menu, text, lambda on, k=key: on and self._set_image_style(k),
-                checkable=True, checked=key == style))
+                IMAGE_SHORTCUTS.get(key), checkable=True, checked=key == style))
         menu.addSeparator()
         for key, (text, shortcut) in VIEW_TOGGLES.items():
             self._menu_action(menu, text, lambda on, k=key: self._toggle_view(k, on), shortcut,

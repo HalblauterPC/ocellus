@@ -51,6 +51,7 @@ def caption(text):
 
 class Panel(QWidget):
     MAX_CHARACTER_TABLE_HEIGHT = 240     # px; large groups scroll
+    MAX_FITTING_LISTED = 12              # longer lists stay in the family fly-outs
     def __init__(self, main_window):
         super().__init__(objectName='panel')
         self.main_window, self.molecule = main_window, main_window.molecule
@@ -239,8 +240,10 @@ class Panel(QWidget):
         menu.clear()
         self.group_button.setText(f'{result.description_group}  ▾')
         fitting = list(result.group_choices)
-        self._menu_caption(menu, 'FITS THIS GEOMETRY')
-        for name in fitting:
+        # a lone atom or a linear molecule fits dozens: the fly-outs tick them
+        long_list = len(fitting) > self.MAX_FITTING_LISTED and not molecule.displacing
+        self._menu_caption(menu, 'FITS THIS GEOMETRY' + ('  (✓ below)' if long_list else ''))
+        for name in [result.description_group] if long_list else fitting:
             self._group_action(menu, name, current=name == result.description_group)
         if molecule.displacing:
             return
