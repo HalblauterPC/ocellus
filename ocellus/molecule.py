@@ -6,6 +6,7 @@ import copy
 import numpy as np
 
 from . import displacement as disp
+from . import internals
 from . import pointgroups as pg
 from . import symmetry as sym
 from .analysis import analyze, standard_coordinates
@@ -516,6 +517,54 @@ class Molecule:
         reference = (np.array([a.position for a in self.reference]) - result.centre) @ frame.T
         return (group, [self.atoms[i].label for i in order], reference[order],
                 (d @ frame.T)[order])
+
+    # ------------------------------------------------------------ measurements
+    def measurement(self, indices):
+        """The distance, angle or dihedral of 2, 3 or 4 atoms (in selection
+        order), as (Internal, value in Å or degrees), or None."""
+        if len(indices) not in internals.KINDS or len(set(indices)) != len(indices):
+            return None
+        coordinate = internals.Internal(tuple(int(i) for i in indices))
+        return coordinate, coordinate.to_display(coordinate.value(self.positions))
+
+    def set_measurement(self, indices, value):
+        """Set the measurement of ``indices`` to ``value`` (Å or degrees) once:
+        the last atom moves with its orbit along the totally symmetric
+        displacements, so the group stays.  Returns None, or why it failed."""
+        coordinate, _ = self.measurement(indices)
+        target = internals.Target(coordinate, coordinate.from_display(value))
+        result = self.analysis()
+        last = coordinate.atoms[-1]
+        if result.perms is None:        # no valid group: the atom moves freely
+            basis = np.zeros((3 * len(self.atoms), 3))
+            basis[3 * last:3 * last + 3] = np.eye(3)
+        else:
+            basis = internals.symmetric_basis(result.description_group, result.operations,
+                                              result.perms, result.orbit,
+                                              [result.orbit[last]])
+        solution = internals.solve(self.positions, basis, [target])
+        if not solution.converged:
+            group = result.description_group if result.perms is not None else 'C1'
+            if np.allclose(solution.positions, self.positions):
+                return (f'the {coordinate.kind} cannot change while {self.atoms[last].label}'
+                        f' keeps {group} (move another atom last, or lower the group)')
+            reached = coordinate.to_display(coordinate.value(solution.positions))
+            return f'cannot reach {value:g} {coordinate.unit} in {group}: closest {reached:.4f}'
+        self.push_undo()
+        self._set_positions(solution.positions)
+        self.changed()
+        return None
+
+    def _set_positions(self, positions):
+        """New positions for all atoms; in locked mode they must keep the group."""
+        if self.locked_group and not self.displacing:
+            ops = pg.standard_operations(self.locked_group)
+            for i, (k, gi) in enumerate(self.image_of):
+                self.unique_atoms[k].position = ops[gi].T @ positions[i]
+            self._expand()
+        else:
+            for atom, x in zip(self.atoms, positions):
+                atom.position = np.array(x, float)
 
     # ----------------------------------------------------------------- export
     def unique_atom_block(self):

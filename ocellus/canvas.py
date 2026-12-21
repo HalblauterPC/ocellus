@@ -175,10 +175,39 @@ class Canvas(QWidget):
             (x0, y0), (x1, y1) = self._selection_rectangle
             painter.drawRoundedRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)),
                                     3, 3)
+        self._draw_measurement(painter)
         self._draw_hint(painter)
         self._draw_triad(painter)
         self._draw_cube(painter)
         painter.end()
+
+    def _draw_measurement(self, painter):
+        """2, 3 or 4 selected atoms: a dashed chain in selection order and the
+        distance, angle or dihedral next to it."""
+        measured = self.molecule.measurement(self.selection)
+        if measured is None or max(self.selection) >= len(self.molecule.atoms):
+            return
+        coordinate, value = measured
+        screen, _ = self.project(self.molecule.positions[list(coordinate.atoms)])
+        pen = QPen(QColor(self.theme.accent), 1.3 * self.ui_scale, Qt.DashLine)
+        painter.setPen(pen)
+        for a, b in zip(screen[:-1], screen[1:]):
+            painter.drawLine(point(a), point(b))
+        # the label sits at the bond's middle, the angle's vertex, the dihedral's axis
+        middle = {2: screen.mean(0), 3: screen[1], 4: screen[1:3].mean(0)}[len(screen)]
+        text = f'{value:.3f} Å' if coordinate.kind == 'distance' else f'{value:.1f}°'
+        font = QFont('DejaVu Sans', round(10 * self.ui_scale))
+        font.setBold(True)
+        painter.setFont(font)
+        box = painter.fontMetrics().boundingRect(text).adjusted(-5, -2, 5, 2)
+        box.moveCenter(point(middle + np.array([0, -16 * self.ui_scale])).toPoint())
+        paper = QColor(*self.theme.paper)
+        paper.setAlpha(220)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(paper)
+        painter.drawRoundedRect(QRectF(box), 4, 4)
+        painter.setPen(QColor(self.theme.accent))
+        painter.drawText(QRectF(box), Qt.AlignCenter, text)
 
     # --------------------------------------------------- view cube and triad
     CUBE_HALF = 26          # px, half the edge of the view cube (times ui_scale)
@@ -689,7 +718,11 @@ class Canvas(QWidget):
         self.update()
 
     def set_selection(self, indices, emit=True):
-        self.selection = sorted(set(indices))
+        """Select ``indices``; atoms already selected keep their place, new ones
+        come last (a measurement moves the last-selected atom)."""
+        indices = list(dict.fromkeys(int(i) for i in indices))
+        kept = [i for i in self.selection if i in indices]
+        self.selection = kept + [i for i in indices if i not in kept]
         if emit:
             self.selectionChanged.emit(self.selection)
         self.update()

@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QGuiApplication
+from PySide6.QtGui import QColor, QDoubleValidator, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -68,6 +69,7 @@ class Panel(QWidget):
         layout.addLayout(self._row(caption('ATOMS'), None, self._expand_all_box()))
         layout.addWidget(self._atom_tree(), 3)
         self.tree.setMinimumHeight(150)
+        layout.addWidget(self._measure_row())
         copy = QPushButton('Copy')
         copy.clicked.connect(
             lambda: QGuiApplication.clipboard().setText(self.qray_block.toPlainText()))
@@ -228,6 +230,7 @@ class Panel(QWidget):
         if result.description_group != self._table_group:
             self._fill_character_table(result.description_group)
         self._fill_tree(result)
+        self.update_measurement()
         group, block = molecule.unique_atom_block()
         self.qray_block.setPlainText(write_qray(group, block, self.digits,
                                                 electronic_group=molecule.electronic_group))
@@ -353,6 +356,50 @@ class Panel(QWidget):
             item.setText(column, '')
             self.tree.setItemWidget(item, column, box)
 
+    # ----------------------------------------------------------- measurement
+    MEASURE_SYMBOLS = {'distance': 'r', 'angle': '∠', 'dihedral': 'τ'}
+
+    def _measure_row(self):
+        """Select 2, 3 or 4 atoms: their distance, angle or dihedral; typing a
+        value moves the last-selected atom with its orbit."""
+        self.measure_row = QWidget()
+        self.measure_name = QLabel('', objectName='sub')
+        self.measure_value = QLineEdit(maximumWidth=110, alignment=Qt.AlignRight)
+        self.measure_value.setValidator(QDoubleValidator())
+        self.measure_value.setToolTip('Type a value and press Enter: the last-selected atom\n'
+                                      'moves with its orbit, the group stays')
+        self.measure_value.returnPressed.connect(self._set_measurement)
+        self.measure_unit = QLabel('')
+        row = self._row(caption('MEASURE'), self.measure_name, None, self.measure_value,
+                        self.measure_unit)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.measure_row.setLayout(row)
+        self.measure_row.setVisible(False)
+        return self.measure_row
+
+    def update_measurement(self):
+        molecule = self.molecule
+        selection = [i for i in self.main_window.canvas.selection if i < len(molecule.atoms)]
+        measured = molecule.measurement(selection)
+        self.measure_row.setVisible(measured is not None)
+        if measured is None:
+            return
+        coordinate, value = measured
+        names = '–'.join(f'{molecule.atoms[i].label}{i + 1}' for i in coordinate.atoms)
+        self.measure_name.setText(f'{self.MEASURE_SYMBOLS[coordinate.kind]}  {names}')
+        self.measure_value.setText(f'{value:.4f}' if coordinate.kind == 'distance'
+                                   else f'{value:.2f}')
+        self.measure_unit.setText(coordinate.unit)
+
+    def _set_measurement(self):
+        try:
+            value = float(self.measure_value.text().replace(',', '.'))
+        except ValueError:
+            return
+        problem = self.molecule.set_measurement(self.main_window.canvas.selection, value)
+        self.main_window.statusBar().showMessage(problem or 'set', 6000 if problem else 2000)
+        self.update_measurement()
+
     # -------------------------------------------------------------- selection
     def show_selection(self, indices):
         was_updating, self._updating = self._updating, True
@@ -363,11 +410,13 @@ class Panel(QWidget):
         if indices and indices[0] in self._items:
             self.tree.scrollToItem(self._items[indices[0]])
         self._updating = was_updating
+        self.update_measurement()
 
     def _tree_selection_changed(self):
         if not self._updating:
             atoms = [item.data(0, ATOM) for item in self.tree.selectedItems()]
             self.main_window.canvas.set_selection(atoms, emit=False)
+            self.update_measurement()
 
     def _edit(self, item, column):
         """Double click: only the label and the coordinates are editable."""

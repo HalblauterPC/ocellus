@@ -238,3 +238,34 @@ def test_rectangle_selection_and_group_drag(window, app):
     QTest.mouseRelease(canvas, QtCore.Qt.LeftButton, pos=start + QPoint(40, 10))
     shift = window.molecule.positions - before
     assert np.abs(shift).max() > 0.1 and np.allclose(shift, shift[0])   # all moved alike
+
+
+def test_selection_keeps_its_order(window):
+    canvas = window.canvas
+    canvas.set_selection([2])
+    canvas.set_selection([2, 0])
+    canvas.set_selection([1, 2, 0])
+    assert canvas.selection == [2, 0, 1]
+    canvas.set_selection([0, 1])
+    assert canvas.selection == [0, 1]
+
+
+def test_measure_and_set_an_angle(window):
+    """Water: select H, O, H; the panel shows the angle; typing 120 sets it in C2v."""
+    window.load_preset('Water (C2v)')
+    molecule, panel = window.molecule, window.panel
+    o = next(i for i, a in enumerate(molecule.atoms) if a.element == 'O')
+    h1, h2 = [i for i, a in enumerate(molecule.atoms) if a.element == 'H']
+    window.canvas.set_selection([h1, o, h2])
+    assert not panel.measure_row.isHidden()
+    assert float(panel.measure_value.text()) == pytest.approx(104.48, abs=0.01)
+    assert not window.canvas.grab().isNull()          # the label paints
+    panel.measure_value.setText('120')
+    panel._set_measurement()
+    x = molecule.positions
+    u, v = x[h1] - x[o], x[h2] - x[o]
+    angle = np.degrees(np.arccos(u @ v / np.linalg.norm(u) / np.linalg.norm(v)))
+    assert angle == pytest.approx(120.0, abs=1e-6)
+    assert molecule.analysis().description_group == 'C2v'
+    window.canvas.set_selection([o])
+    assert panel.measure_row.isHidden()
