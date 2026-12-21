@@ -182,15 +182,23 @@ class Canvas(QWidget):
         painter.end()
 
     def _draw_measurement(self, painter):
-        """2, 3 or 4 selected atoms: a dashed chain in selection order and the
-        distance, angle or dihedral next to it."""
+        """The selection's measurement (2-4 atoms) and the kept constraints: a
+        dashed chain in atom order and the value next to it."""
+        n = len(self.molecule.atoms)
+        shown = []
         measured = self.molecule.measurement(self.selection)
-        if measured is None or max(self.selection) >= len(self.molecule.atoms):
-            return
-        coordinate, value = measured
+        if measured is not None and max(self.selection) < n:
+            shown.append((*measured, self.theme.accent))
+        selected = measured[0].atoms if measured is not None else None
+        for _, coordinate, value in self.molecule.valid_constraints():
+            if coordinate.atoms != selected:
+                shown.append((coordinate, value, self.theme.muted))
+        for coordinate, value, color in shown:
+            self._draw_one_measurement(painter, coordinate, value, QColor(color))
+
+    def _draw_one_measurement(self, painter, coordinate, value, color):
         screen, _ = self.project(self.molecule.positions[list(coordinate.atoms)])
-        pen = QPen(QColor(self.theme.accent), 1.3 * self.ui_scale, Qt.DashLine)
-        painter.setPen(pen)
+        painter.setPen(QPen(color, 1.3 * self.ui_scale, Qt.DashLine))
         for a, b in zip(screen[:-1], screen[1:]):
             painter.drawLine(point(a), point(b))
         # the label sits at the bond's middle, the angle's vertex, the dihedral's axis
@@ -206,7 +214,7 @@ class Canvas(QWidget):
         painter.setPen(Qt.NoPen)
         painter.setBrush(paper)
         painter.drawRoundedRect(QRectF(box), 4, 4)
-        painter.setPen(QColor(self.theme.accent))
+        painter.setPen(color)
         painter.drawText(QRectF(box), Qt.AlignCenter, text)
 
     # --------------------------------------------------- view cube and triad

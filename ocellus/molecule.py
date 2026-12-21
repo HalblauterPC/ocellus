@@ -48,6 +48,7 @@ class Molecule:
         self.reference_group: str | None = None     # its group, the one the irreps refer to
         self.irrep_lock = False                 # displacement mode: moves keep the irrep
         self.irrep_choice: dict[int, str | None] = {}   # reference orbit -> irrep
+        self.constraints: list[tuple[int, ...]] = []    # kept measurements (atom indices)
         self._reference_result = None
         self.listeners = []                     # called with reanalysed: bool
         self._analysis = None
@@ -57,7 +58,7 @@ class Molecule:
     # ------------------------------------------------------------------ undo
     _STATE = ('atoms', 'locked_group', 'unique_atoms', 'image_of', 'chosen_group',
               'frame_index', 'electronic_group', 'reference', 'reference_group', 'irrep_lock',
-              'irrep_choice')
+              'irrep_choice', 'constraints')
 
     def _snapshot(self):
         return copy.deepcopy({name: getattr(self, name) for name in self._STATE})
@@ -153,6 +154,7 @@ class Molecule:
         atoms = [copy.deepcopy(a) for a in atoms]
         self.reference, self.irrep_choice, self._reference_result = None, {}, None
         self.chosen_group, self.frame_index = None, 0
+        self.constraints = []
         self.electronic_group = electronic_group
         self.locked_group = locked_group
         if locked_group:
@@ -325,13 +327,31 @@ class Molecule:
         if not indices or self.displacing:
             return
         self.push_undo()
+        before = self.positions
         if self.locked_group:
             orbits = {self.image_of[i][0] for i in indices}
             self.unique_atoms = [a for k, a in enumerate(self.unique_atoms) if k not in orbits]
             self._expand()
         else:
             self.atoms = [a for k, a in enumerate(self.atoms) if k not in indices]
+        self._renumber_constraints(before)
         self.changed()
+
+    def _renumber_constraints(self, before):
+        """After atoms were removed: find each constraint's atoms by position;
+        drop constraints that lost an atom."""
+        after = self.positions
+        kept = []
+        for atoms in self.constraints:
+            new = []
+            for i in atoms:
+                d = np.linalg.norm(after - before[i], axis=1) if len(after) else np.array([])
+                if not len(d) or d.min() > 1e-9:
+                    break
+                new.append(int(d.argmin()))
+            else:
+                kept.append(tuple(new))
+        self.constraints = kept
 
     # --------------------------------------------------------------- symmetry
     def choose_group(self, name):
@@ -577,32 +597,65 @@ class Molecule:
         return coordinate, coordinate.to_display(coordinate.value(self.positions))
 
     def set_measurement(self, indices, value):
-        """Set the measurement of ``indices`` to ``value`` (Å or degrees) once:
-        the last atom moves with its orbit along the totally symmetric
-        displacements, so the group stays.  Returns None, or why it failed."""
+        """Set the measurement of ``indices`` to ``value`` (Å or degrees) once.
+        Lock on (build: locked; displacing: irrep lock): the last atom moves
+        with its orbit along the totally symmetric displacements, so the group
+        stays, and the closest reachable value is taken.  Lock off: only the
+        last atom moves; the group drops as far as needed.  Returns None, or a
+        note for the status bar."""
         coordinate, _ = self.measurement(indices)
         target = internals.Target(coordinate, coordinate.from_display(value))
         result = self.analysis()
         last = coordinate.atoms[-1]
-        if result.perms is None:        # no valid group: the atom moves freely
+        lock = self.irrep_lock if self.displacing else bool(self.locked_group)
+        if lock and result.perms is not None:
+            group = result.description_group
+            basis = internals.symmetric_basis(group, result.operations, result.perms,
+                                              result.orbit, [result.orbit[last]])
+        else:
+            group = None
             basis = np.zeros((3 * len(self.atoms), 3))
             basis[3 * last:3 * last + 3] = np.eye(3)
-        else:
-            basis = internals.symmetric_basis(result.description_group, result.operations,
-                                              result.perms, result.orbit,
-                                              [result.orbit[last]])
         solution = internals.solve(self.positions, basis, [target])
-        if not solution.converged:
-            group = result.description_group if result.perms is not None else 'C1'
-            if np.allclose(solution.positions, self.positions):
-                return (f'the {coordinate.kind} cannot change while {self.atoms[last].label}'
-                        f' keeps {group} (move another atom last, or lower the group)')
-            reached = coordinate.to_display(coordinate.value(solution.positions))
-            return f'cannot reach {value:g} {coordinate.unit} in {group}: closest {reached:.4f}'
+        if np.allclose(solution.positions, self.positions, rtol=0, atol=1e-12):
+            if solution.converged:
+                return None
+            return (f'the {coordinate.kind} cannot change while {self.atoms[last].label}'
+                    f' keeps {group} (select another atom last, or unlock)')
         self.push_undo()
         self._set_positions(solution.positions)
         self.changed()
-        return None
+        if solution.converged:
+            return None
+        reached = coordinate.to_display(coordinate.value(solution.positions))
+        unit = coordinate.unit
+        return f'{value:g} {unit} breaks {group}: closest {reached:.4f} {unit}'
+
+    # ------------------------------------------------------------- constraints
+    def add_constraint(self, indices):
+        """Keep the measurement of ``indices`` in the constraint list."""
+        if self.measurement(indices) is None:
+            return False
+        atoms = tuple(int(i) for i in indices)
+        if atoms not in self.constraints and atoms[::-1] not in self.constraints:
+            self.push_undo()
+            self.constraints.append(atoms)
+            self.changed(reanalyse=False)
+        return True
+
+    def remove_constraint(self, k):
+        self.push_undo()
+        del self.constraints[k]
+        self.changed(reanalyse=False)
+
+    def valid_constraints(self):
+        """[(index in the list, Internal, value)] of the constraints whose atoms exist."""
+        out = []
+        for k, atoms in enumerate(self.constraints):
+            if max(atoms) < len(self.atoms):
+                coordinate, value = self.measurement(atoms)
+                out.append((k, coordinate, value))
+        return out
 
     def _set_positions(self, positions):
         """New positions for all atoms; in locked mode they must keep the group."""

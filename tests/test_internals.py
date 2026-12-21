@@ -8,6 +8,7 @@ import pytest
 from ocellus import presets
 from ocellus.analysis import analyze
 from ocellus.internals import Internal, Target, solve, symmetric_basis
+from ocellus.molecule import Molecule
 
 
 def test_values_by_hand():
@@ -108,3 +109,41 @@ def test_several_targets_together():
     x = solution.positions
     assert np.degrees(Internal((1, 0, 2)).value(x)) == pytest.approx(104.5, abs=1e-8)
     assert Internal((0, 2)).value(x) == pytest.approx(0.9572, abs=1e-9)
+
+
+# --------------------------------------------------- Molecule: lock and constraints
+def test_unlocked_only_the_last_atom_moves():
+    m = Molecule()
+    m.set_atoms(presets.water())
+    before = m.positions
+    assert m.set_measurement([0, 2], 1.1) is None
+    moved = np.linalg.norm(m.positions - before, axis=1) > 1e-12
+    assert list(moved) == [False, False, True]
+    assert Internal((0, 2)).value(m.positions) == pytest.approx(1.1, abs=1e-9)
+    assert m.analysis().description_group == 'Cs'
+
+
+def test_locked_takes_the_closest_reachable_value():
+    """NH3 locked in C3v: H-N-H opens at most to 120° (planar)."""
+    m = Molecule()
+    m.set_atoms(presets.ammonia())
+    assert m.lock(True)
+    note = m.set_measurement([1, 0, 2], 130.0)
+    assert note is not None and 'closest' in note
+    assert np.degrees(Internal((1, 0, 2)).value(m.positions)) == pytest.approx(120.0, abs=0.01)
+    assert m.locked_group == 'C3v'
+
+
+def test_constraints_are_kept_renumbered_and_undone():
+    m = Molecule()
+    m.set_atoms(presets.ammonia())
+    assert m.add_constraint([0, 3]) and m.add_constraint([1, 0, 3])
+    assert not m.add_constraint([0])
+    m.add_constraint([3, 0])                       # the same distance: not twice
+    assert m.constraints == [(0, 3), (1, 0, 3)]
+    m.delete([1])                                  # H1 goes: the angle goes, N-H renumbered
+    assert m.constraints == [(0, 2)]
+    nh = np.linalg.norm([0.9377, 0, -0.2711 - 0.1162])      # N at z = 0.1162
+    assert m.valid_constraints()[0][2] == pytest.approx(nh)
+    m.undo()
+    assert m.constraints == [(0, 3), (1, 0, 3)]

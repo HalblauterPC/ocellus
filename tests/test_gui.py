@@ -298,3 +298,29 @@ def test_edit_the_qray_block(window):
     assert 'Xx' in block.toPlainText() and len(molecule.atoms) == 4
     molecule.undo()
     assert len(molecule.atoms) == 3
+
+
+def test_constraint_list(window):
+    """Paul (2026-12-22): keep a measurement; Enter on it sets only that one."""
+    window.load_preset('Water (C2v)')
+    molecule, panel, canvas = window.molecule, window.panel, window.canvas
+    canvas.set_selection([0, 1])
+    panel._add_constraint()
+    canvas.set_selection([])                                # a plain click starts anew
+    canvas.set_selection([1, 0, 2])
+    panel._add_constraint()
+    assert molecule.constraints == [(0, 1), (1, 0, 2)]
+    assert not panel.constraint_box.isHidden() and panel.constraint_rows.count() == 2
+    canvas.set_selection([])
+    assert not canvas.grab().isNull()                       # both labels paint
+    field = panel.constraint_rows.itemAt(1).widget().findChild(QtWidgets.QLineEdit)
+    oh = np.linalg.norm(molecule.positions[1] - molecule.positions[0])
+    field.setText('110')
+    field.returnPressed.emit()
+    x = molecule.positions
+    u, v = x[1] - x[0], x[2] - x[0]
+    assert np.degrees(np.arccos(u @ v / np.linalg.norm(u) / np.linalg.norm(v))) == \
+        pytest.approx(110, abs=1e-6)
+    assert np.linalg.norm(x[1] - x[0]) == pytest.approx(oh)   # the other one is not enforced
+    panel._remove_constraint(0)
+    assert molecule.constraints == [(1, 0, 2)]

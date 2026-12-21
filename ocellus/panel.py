@@ -70,6 +70,7 @@ class Panel(QWidget):
         layout.addWidget(self._atom_tree(), 3)
         self.tree.setMinimumHeight(150)
         layout.addWidget(self._measure_row())
+        layout.addWidget(self._constraint_list())
         copy = QPushButton('Copy')
         copy.clicked.connect(
             lambda: QGuiApplication.clipboard().setText(self.qray_block.toPlainText()))
@@ -234,6 +235,7 @@ class Panel(QWidget):
             self._fill_character_table(result.description_group)
         self._fill_tree(result)
         self.update_measurement()
+        self.update_constraints()
         self._fill_qray_block()
         self._updating = False
 
@@ -408,9 +410,13 @@ class Panel(QWidget):
         self.measure_value.setToolTip('Type a value and press Enter: the last-selected atom\n'
                                       'moves with its orbit, the group stays')
         self.measure_value.returnPressed.connect(self._set_measurement)
-        self.measure_unit = QLabel('')
+        self.measure_unit = QLabel('', minimumWidth=14)
+        keep = QPushButton('+ Constraint')
+        keep.setToolTip('Keep this measurement in the list below:\n'
+                        'it stays shown and can be set again')
+        keep.clicked.connect(self._add_constraint)
         row = self._row(caption('MEASURE'), self.measure_name, None, self.measure_value,
-                        self.measure_unit)
+                        self.measure_unit, keep)
         row.setContentsMargins(0, 0, 0, 0)
         self.measure_row.setLayout(row)
         self.measure_row.setVisible(False)
@@ -424,20 +430,79 @@ class Panel(QWidget):
         if measured is None:
             return
         coordinate, value = measured
-        names = '–'.join(f'{molecule.atoms[i].label}{i + 1}' for i in coordinate.atoms)
-        self.measure_name.setText(f'{self.MEASURE_SYMBOLS[coordinate.kind]}  {names}')
-        self.measure_value.setText(f'{value:.4f}' if coordinate.kind == 'distance'
-                                   else f'{value:.2f}')
+        self.measure_name.setText(self._measure_name(coordinate))
+        self.measure_value.setText(self._measure_text(coordinate, value))
         self.measure_unit.setText(coordinate.unit)
 
+    def _measure_name(self, coordinate):
+        atoms = self.molecule.atoms
+        names = '–'.join(f'{atoms[i].label}{i + 1}' for i in coordinate.atoms)
+        return f'{self.MEASURE_SYMBOLS[coordinate.kind]}  {names}'
+
+    @staticmethod
+    def _measure_text(coordinate, value):
+        return f'{value:.4f}' if coordinate.kind == 'distance' else f'{value:.2f}'
+
     def _set_measurement(self):
+        self._apply_value(self.main_window.canvas.selection, self.measure_value)
+
+    def _apply_value(self, atoms, field):
+        """Set the measurement of ``atoms`` to the value typed in ``field``."""
         try:
-            value = float(self.measure_value.text().replace(',', '.'))
+            value = float(field.text().replace(',', '.'))
         except ValueError:
             return
-        problem = self.molecule.set_measurement(self.main_window.canvas.selection, value)
-        self.main_window.statusBar().showMessage(problem or 'set', 6000 if problem else 2000)
+        note = self.molecule.set_measurement(atoms, value)
+        self.main_window.statusBar().showMessage(note or 'set', 6000 if note else 2000)
         self.update_measurement()
+        self.update_constraints()
+
+    def _constraint_list(self):
+        """Kept measurements: shown with their current values; Enter on one
+        sets that one only."""
+        self.constraint_box = QWidget()
+        box = QVBoxLayout(self.constraint_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(2)
+        box.addWidget(caption('CONSTRAINTS'))
+        self.constraint_rows = QVBoxLayout()
+        self.constraint_rows.setSpacing(2)
+        box.addLayout(self.constraint_rows)
+        self.constraint_box.setVisible(False)
+        return self.constraint_box
+
+    def _add_constraint(self):
+        if self.molecule.add_constraint(self.main_window.canvas.selection):
+            self.update_constraints()
+            self.main_window.canvas.update()
+
+    def _remove_constraint(self, k):
+        self.molecule.remove_constraint(k)
+        self.update_constraints()
+        self.main_window.canvas.update()
+
+    def update_constraints(self):
+        while self.constraint_rows.count():
+            row = self.constraint_rows.takeAt(0).widget()
+            row.deleteLater()
+        constraints = self.molecule.valid_constraints()
+        self.constraint_box.setVisible(bool(constraints))
+        for k, coordinate, value in constraints:
+            row = QWidget()
+            field = QLineEdit(self._measure_text(coordinate, value), maximumWidth=110,
+                              alignment=Qt.AlignRight)
+            field.setValidator(QDoubleValidator())
+            field.setToolTip('Type a value and press Enter: only this constraint is set')
+            field.returnPressed.connect(
+                lambda atoms=coordinate.atoms, f=field: self._apply_value(atoms, f))
+            remove = QToolButton(text='×')
+            remove.setToolTip('Remove the constraint (the atoms stay)')
+            remove.clicked.connect(lambda _=False, k=k: self._remove_constraint(k))
+            layout = self._row(QLabel(self._measure_name(coordinate), objectName='sub'), None,
+                               field, QLabel(coordinate.unit, minimumWidth=14), remove)
+            layout.setContentsMargins(0, 0, 0, 0)
+            row.setLayout(layout)
+            self.constraint_rows.addWidget(row)
 
     # -------------------------------------------------------------- selection
     def show_selection(self, indices):
