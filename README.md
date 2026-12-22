@@ -79,8 +79,8 @@ corner list the mouse commands of the current tool (View ▾, ?).
   line).
 - **Export ▾**: Export… (Ctrl+E; the file type picks the Qray geometry block or xyz), or a
   Qray scan (`at` + `along` or `towards` files, in the highest group the reference and the
-  displaced geometry share), or a **Figure…** (Ctrl+Shift+E): the view as SVG or PDF, vector
-  only, cropped to the drawing, without selection, hints or cube; what is shown (images,
+  displaced geometry share), or a **Figure…** (Ctrl+Shift+E): the view as SVG or PDF (vector
+  only) or PNG/JPG (3×, 288 dpi; PNG transparent), cropped to the drawing, without selection, hints or cube; what is shown (images,
   planes, axes, numbers) is what you get.
 - **View ▾**: images faded (1), translucent (2), in full colour for figures (3) or hidden, the
   asymmetric unit only (4, again: back); planes (P), axes (A), inversion centre (I), atom

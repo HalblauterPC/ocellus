@@ -56,7 +56,8 @@ EXPORT_FILTERS = {   # file dialog filter: format
     'Qray geometry block (*.inp *.in *.txt)': 'qray',
     'xyz, all atoms (*.xyz)': 'xyz',
 }
-FIGURE_FILTERS = {'SVG figure (*.svg)': '.svg', 'PDF figure (*.pdf)': '.pdf'}
+FIGURE_FILTERS = {'SVG figure (*.svg)': '.svg', 'PDF figure (*.pdf)': '.pdf',
+                  'PNG image, 3× (*.png)': '.png', 'JPG image, 3× (*.jpg *.jpeg)': '.jpg'}
 
 
 class MainWindow(QMainWindow):
@@ -254,7 +255,7 @@ class MainWindow(QMainWindow):
         self._menu_action(menu, 'Scan: reference + end point (towards)…',
                           lambda: self.save_scan('towards'))
         menu.addSeparator()
-        self._menu_action(menu, 'Figure…  (SVG or PDF of the view)', self.export_figure,
+        self._menu_action(menu, 'Figure…  (SVG, PDF, PNG or JPG of the view)', self.export_figure,
                           'Ctrl+Shift+E')
         save = QAction(self, shortcut=QKeySequence('Ctrl+S'))
         save.triggered.connect(self.export)
@@ -410,13 +411,13 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f'wrote {path.name}', 4000)
 
     def export_figure(self):
-        """The view as a vector figure, cropped; the extension picks SVG or PDF."""
+        """The view as a figure, cropped; the extension picks SVG, PDF, PNG or JPG."""
         path, chosen = QFileDialog.getSaveFileName(self, 'Figure', 'molecule.svg',
                                                    ';;'.join(FIGURE_FILTERS))
         if not path:
             return
         path = Path(path)
-        if path.suffix.lower() not in ('.svg', '.pdf'):
+        if path.suffix.lower() not in ('.svg', '.pdf', '.png', '.jpg', '.jpeg'):
             path = path.with_suffix(FIGURE_FILTERS[chosen] if chosen in FIGURE_FILTERS
                                     else '.svg')
         self.canvas.save_figure(path)

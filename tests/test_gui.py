@@ -567,3 +567,24 @@ def test_lock_icon_is_in_the_ink_colour(window):
                    for y in range(image.height()) if image.pixelColor(x, y).alpha() == 255}
         assert colours == {QtGui.QColor(theme.ink).name()}
     assert '🔒' not in window.lock_action.text() + window.panel.lock_badge.text()
+
+
+@pytest.mark.parametrize('suffix', ['png', 'jpg'])
+def test_raster_figure_is_three_times_the_crop(window, tmp_path, suffix):
+    """Paul (2026-12-22): PNG/JPG next to SVG/PDF.  3x the cropped size;
+    PNG keeps a transparent background, JPG is white."""
+    window.load_preset('Water (C2v)')
+    canvas = window.canvas
+    canvas.save_figure(tmp_path / f'f.{suffix}')
+    image = QtGui.QImage(str(tmp_path / f'f.{suffix}'))
+    _, rect = canvas.figure_picture()
+    assert (image.width(), image.height()) == (3 * rect.width(), 3 * rect.height())
+    assert image.dotsPerMeterX() * 0.0254 == pytest.approx(288, abs=0.5)    # print size
+    corner = image.pixelColor(2, 2)
+    if suffix == 'png':
+        assert corner.alpha() == 0
+    else:
+        assert corner.lightness() > 250
+    (o,), _ = canvas.project(window.molecule.positions[:1])          # the oxygen's centre
+    oxygen = image.pixelColor(round(3 * (o[0] - rect.x())), round(3 * (o[1] - rect.y())))
+    assert oxygen.alpha() == 255 and oxygen.red() > oxygen.green() + 60    # red

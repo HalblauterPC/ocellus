@@ -71,6 +71,7 @@ SEAM_OVERLAP = 0.8      # px the first stick half reaches under the second
 
 
 FIGURE_DPI = 96         # the resolution QPicture records at
+FIGURE_RASTER_SCALE = 3     # PNG/JPG: pixels per screen pixel (288 dpi)
 
 
 def clip_half_plane(points, origin, direction):
@@ -265,11 +266,34 @@ class Canvas(QWidget):
                               int(rows.max() - rows.min()) + 1 + 2 * m)
 
     def save_figure(self, path):
-        """Write the view as a vector figure: SVG or PDF by the extension,
-        cropped to the drawing, on no background (PDF: the white page)."""
+        """Write the view as a figure, cropped to the drawing; the extension
+        picks the format: SVG or PDF (vector; no background, PDF: the white
+        page), PNG (transparent) or JPG (white), rendered at FIGURE_RASTER_SCALE
+        times the screen size."""
         path = str(path)
         picture, rect = self.figure_picture()
-        if path.lower().endswith('.pdf'):
+        suffix = path.lower().rsplit('.', 1)[-1]
+        if suffix in ('png', 'jpg', 'jpeg'):
+            k = FIGURE_RASTER_SCALE
+            image = QImage(rect.size() * k, QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent if suffix == 'png' else Qt.white)
+            painter = QPainter(image)
+            painter.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
+                                   | QPainter.SmoothPixmapTransform)
+            painter.scale(k, k)
+            painter.translate(-rect.topLeft())
+            picture.play(painter)
+            painter.end()
+            if suffix != 'png':
+                image = image.convertToFormat(QImage.Format_RGB32)
+            # the print size (288 dpi), set only now: a QPicture would scale by it
+            dots_per_metre = round(FIGURE_DPI * k / 0.0254)
+            image.setDotsPerMeterX(dots_per_metre)
+            image.setDotsPerMeterY(dots_per_metre)
+            if not image.save(path, quality=95 if suffix != 'png' else -1):
+                raise OSError(f'could not write {path}')
+            return
+        if suffix == 'pdf':
             # a QPicture scales by the device's resolution against its own (the
             # screen's, 96 dpi): both devices get 96 dpi, the page is in points
             device = QPdfWriter(path)
@@ -277,7 +301,7 @@ class Canvas(QWidget):
             device.setPageSize(QPageSize(QSizeF(rect.size()) * 72 / FIGURE_DPI, QPageSize.Point))
             device.setPageMargins(QMarginsF(0, 0, 0, 0))
             device.setCreator('Ocellus')
-        elif path.lower().endswith('.svg'):
+        elif suffix == 'svg':
             device = QSvgGenerator()
             device.setFileName(path)
             device.setResolution(FIGURE_DPI)
@@ -285,7 +309,7 @@ class Canvas(QWidget):
             device.setViewBox(QRect(0, 0, rect.width(), rect.height()))
             device.setTitle('Ocellus figure')
         else:
-            raise ValueError(f'a figure is .svg or .pdf, not {path}')
+            raise ValueError(f'a figure is .svg, .pdf, .png or .jpg, not {path}')
         painter = QPainter(device)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.translate(-rect.topLeft())
