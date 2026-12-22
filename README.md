@@ -152,14 +152,15 @@ ghost flag. Which data are primary depends on the mode:
 - **Displace**: a fixed reference geometry plus one displacement vector per atom, projected onto
   the chosen irrep when the lock is on.
 
-Bonds are not stored; they follow from the distances and covalent radii.
+Bonds are not stored; they follow from the distances, covalent radii and valences. Hydrogen bonds and
+contacts of metal ions are drawn as dotted lines.
 
 **The program** has three layers:
 
 1. **Symmetry**: point groups and character tables (`pointgroups`), detection and equivalent atoms
    (`symmetry`, `analysis`), displacements by irrep (`displacement`).
 2. **Molecule**: `molecule` holds the state described above, and every edit and undo goes through
-   it. It uses `internals` for measurements and constraints and `chemistry` for Relax; `io` reads
+   it. It uses `internals` for measurements and constraints and `chemistry` for bonds and Relax; `io` reads
    and writes files.
 3. **Window**: the 3D view (`canvas`) and the side panel (`panel`), put together in `app`. They
    redraw whenever the molecule changes.
