@@ -5,10 +5,22 @@ painted back to front, so atoms, bonds, planes and axes overlap correctly.
 """
 from __future__ import annotations
 
+from functools import cache
 from math import cos, pi, sin
 
 import numpy as np
-from PySide6.QtCore import QMarginsF, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QDataStream,
+    QMarginsF,
+    QPointF,
+    QRect,
+    QRectF,
+    QSizeF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -69,6 +81,8 @@ def point(xy):
 
 CAP_POINTS = 13         # points on the half ellipse closing a stick
 SEAM_OVERLAP = 0.8      # px the first stick half reaches under the second
+SHADE_EDGE = 0.35       # a stick is in shade beyond this fraction of its half width
+FADE = 0.6              # faded symmetry images: this much of the colour is paper
 
 
 FIGURE_DPI = 96         # the resolution QPicture records at
@@ -76,8 +90,8 @@ FIGURE_RASTER_SCALE = 3     # PNG/JPG: pixels per screen pixel (288 dpi)
 
 
 def clip_half_plane(points, origin, direction):
-    """The part of a polygon (n, 2) on the side of the line through ``origin``
-    that ``direction`` points to (Sutherland-Hodgman, one edge)."""
+    """The part of a polygon (n, 2 or more coordinates) on the side of the line
+    through ``origin`` that ``direction`` points to (Sutherland-Hodgman, one edge)."""
     if len(points) == 0:
         return points
     d = (points - origin) @ direction
@@ -90,11 +104,69 @@ def clip_half_plane(points, origin, direction):
             out.append(q)
         elif dp >= 0:
             out.append(p + (q - p) * dp / (dp - dq))
-    return np.array(out).reshape(-1, 2)
+    return np.array(out).reshape(-1, points.shape[1])
 
 
-def polygon_points(points):
-    return QPolygonF([QPointF(*p) for p in points])
+def _stick_templates():
+    """The outline of half a stick, from its square end in the middle to its round
+    end at the ball, and the part of it in shade.  Rows: (0 at the middle or 1 at
+    the end, along the stick in units of the cap's reach, across in half widths)."""
+    t = np.linspace(pi / 2, -pi / 2, CAP_POINTS)
+    cap = np.stack([np.ones(CAP_POINTS), np.cos(t), np.sin(t)], axis=1)
+    outline = np.vstack([cap, [(0, 0, -1), (0, 0, 1)]])
+    return outline, clip_half_plane(outline, np.array([0, 0, SHADE_EDGE]), np.array([0, 0, 1]))
+
+
+STICK_OUTLINE, STICK_SHADE = _stick_templates()
+
+
+def stick_polygons(screen, squash, half, rim, overlap):
+    """Polygons of m sticks: (rims, bodies, shaded parts), each (m, 2, points, 2)
+    for the halves towards the first and the second atom.
+
+    screen: (m, 3, 2), start, middle and end of each stick; squash: (m,), short
+    over long axis of its round ends; half, rim: half width and rim width in px;
+    overlap: (m,), px the first half reaches past the middle."""
+    along = screen[:, 2] - screen[:, 0]
+    along /= np.linalg.norm(along, axis=1)[:, None]
+    outwards = np.stack([-along, along], axis=1)                # (m, 2, 2): per half
+    across = np.stack([-along[:, 1], along[:, 0]], axis=1)[:, None, None]
+    ends = screen[:, [0, 2]]
+    middles = np.repeat(screen[:, 1:2], 2, axis=1)
+    middles[:, 0] -= overlap[:, None] * outwards[:, 0]
+
+    def place(template, extra):
+        at_end, forward, sideways = template.T[:, :, None]
+        reach = (half * squash + extra)[:, None, None, None]
+        return (middles[:, :, None] + at_end * (ends - middles)[:, :, None]
+                + forward * reach * outwards[:, :, None] + sideways * (half + extra) * across)
+
+    return place(STICK_OUTLINE, rim), place(STICK_OUTLINE, 0), place(STICK_SHADE, 0)
+
+
+def qt_polygons(points):
+    """The QPolygonF of each row of (n, points, 2).  Qt reads them from one binary
+    stream (count, then x, y as big-endian doubles): about 20 times faster than
+    creating every QPointF in Python."""
+    n, size = points.shape[:2]
+    records = np.empty(n, [('size', '>u4'), ('points', '>f8', (size, 2))])
+    records['size'], records['points'] = size, points
+    stream = QDataStream(QByteArray(records.tobytes()))
+    polygons = [QPolygonF() for _ in range(n)]
+    for p in polygons:
+        stream >> p
+    return polygons
+
+
+@cache
+def ball_colors(element, paper=None):
+    """(lit, shaded) colours of an atom, mixed with the ``paper`` colour if given."""
+    lit, shade = (QColor(c) for c in colors(element))
+    if paper is not None:
+        for c in (lit, shade):
+            c.setRgb(*(int((1 - FADE) * own + FADE * other)
+                       for own, other in zip(c.getRgb(), paper)))
+    return lit, shade
 
 
 class Canvas(QWidget):
@@ -578,46 +650,75 @@ class Canvas(QWidget):
                  for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
             prims += self._displacement_primitives(screen)
-        for i, j in self.molecule.bonds():
-            if i in hidden or j in hidden:
-                continue
-            stick = self._visible_stick(positions[i], positions[j], atoms[i], atoms[j])
-            if stick is not None:
-                ends, mid_depth = stick
-                prims.append((mid_depth, 1, lambda p, i=i, j=j, ends=ends:
-                              self._draw_bond(p, ends, (i, j), (faded[i], faded[j]))))
-        return prims
+        bonds = [(i, j) for i, j in self.molecule.bonds() if i not in hidden and j not in hidden]
+        return prims + self._stick_primitives(positions, bonds, faded)
 
-    def _visible_stick(self, a, b, atom_a, atom_b):
-        """Screen points (start, middle, end) of the part of a stick outside both
-        balls, and its depth; None if the balls hide it.  A stick of half width w
-        leaves a ball of radius r at the distance sqrt(r² - w²) from its centre."""
-        length = np.linalg.norm(b - a)
-        if length < 1e-6:
-            return None
-        u = (b - a) / length
-        trim = [np.sqrt(max(ball_radius(x.element) ** 2 - BOND_HALF_WIDTH ** 2, 0.0))
-                for x in (atom_a, atom_b)]
-        if trim[0] + trim[1] >= length:
-            return None
-        start, end = a + trim[0] * u, b - trim[1] * u
-        screen, depth = self.project([start, (start + end) / 2, end])
-        # the round stick end (where it leaves the ball) is seen as an ellipse
-        # whose short axis is |cos| of the angle between stick and line of sight
-        squash = abs(float((self.view_rotation @ u)[2]))
-        return (screen, squash), depth[1]
+    def visible_sticks(self, positions, bonds):
+        """The sticks that show between their two balls: (indices into ``bonds``,
+        screen points (m, 3, 2) of start, middle and end, squash (m,), depth (m,)).
+
+        A stick of half width w leaves a ball of radius r at the distance
+        sqrt(r² - w²) from its centre.  Its round end there is seen as an ellipse
+        whose axes have the ratio ``squash``, |cos| of the angle between the stick
+        and the line of sight."""
+        i, j = np.array(bonds, int).reshape(-1, 2).T
+        radius = np.array([ball_radius(a.element) for a in self.molecule.atoms])
+        trim = np.sqrt(np.maximum(radius ** 2 - BOND_HALF_WIDTH ** 2, 0.0))
+        vector = positions[j] - positions[i]
+        length = np.linalg.norm(vector, axis=1)
+        shown = np.where(length > np.maximum(trim[i] + trim[j], 1e-6))[0]
+        i, j = i[shown], j[shown]
+        u = vector[shown] / length[shown, None]
+        start, end = positions[i] + trim[i, None] * u, positions[j] - trim[j, None] * u
+        screen, depth = self.project(np.stack([start, (start + end) / 2, end], axis=1))
+        return (shown, screen.reshape(-1, 3, 2), np.abs(u @ self.view_rotation[2]),
+                depth.reshape(-1, 3)[:, 1])
+
+    def _stick_primitives(self, positions, bonds, faded):
+        """Sticks between the ball surfaces: dark rim, each half in its atom's
+        colours, with round ends where it leaves the balls.  A half that belongs
+        to a translucent image is painted in its own layer."""
+        shown, screen, squash, depth = self.visible_sticks(positions, bonds)
+        long_enough = np.linalg.norm(screen[:, 2] - screen[:, 0], axis=1) >= 1e-3   # not end-on
+        shown, screen, squash, depth = (x[long_enough] for x in (shown, screen, squash, depth))
+        if not len(shown):
+            return []
+        pairs = [bonds[k] for k in shown]
+        layered = [[self._translucent(faded[i]) for i in pair] for pair in pairs]
+        half = BOND_HALF_WIDTH * self.zoom
+        rim = min(max(0.2 * half, 1.4), 5.0)
+        # the first half reaches a little past the middle, under the second, so
+        # no anti-aliased seam shows between them
+        overlap = np.where(np.any(layered, axis=1), 0.0, SEAM_OVERLAP)
+        rims, bodies, shades = (qt_polygons(p.reshape(-1, *p.shape[2:])) for p in
+                                stick_polygons(screen, squash, half, rim, overlap))
+        outline = QColor(self.theme.outline)
+
+        def draw(painter, k):
+            for side, atom in enumerate(pairs[k]):
+                lit, shade = self._atom_colors(self.molecule.atoms[atom].element, faded[atom])
+
+                def draw_half(p, side=side, lit=lit, shade=shade):
+                    p.setPen(Qt.NoPen)
+                    for color, polygons in ((outline, rims), (lit, bodies), (shade, shades)):
+                        p.setBrush(color)
+                        p.drawPolygon(polygons[2 * k + side])
+
+                if layered[k][side]:
+                    reach = half + rim + 2
+                    ends = screen[k][[0, 2]]
+                    lo, hi = ends.min(0) - reach, ends.max(0) + reach
+                    self._translucent_layer(painter, QRectF(*lo, *(hi - lo)), draw_half)
+                else:
+                    draw_half(painter)
+
+        return [(d, 1, lambda p, k=k: draw(p, k)) for k, d in enumerate(depth)]
 
     TRANSLUCENT = 0.3   # opacity of translucent symmetry images
-    FADE = 0.6          # symmetry images: this much of the colour is paper
 
     def _atom_colors(self, element, faded):
-        lit, shade = (QColor(c) for c in colors(element))
-        if faded and self.show['images'] == 'faded':
-            paper = np.array(self.theme.paper)
-            for c in (lit, shade):
-                mixed = (1 - self.FADE) * np.array(c.getRgb()[:3]) + self.FADE * paper
-                c.setRgb(*(int(v) for v in mixed))
-        return lit, shade
+        mixed = faded and self.show['images'] == 'faded'
+        return ball_colors(element, self.theme.paper if mixed else None)
 
     def number_color(self, element, faded):
         """Near-black on light balls (H, F, metals), near-white on dark ones:
@@ -697,6 +798,7 @@ class Canvas(QWidget):
         if faded and self.show['images'] == 'faded':
             rim.setAlpha(110)
         if atom.ghost:             # no nucleus: translucent with a dashed rim
+            lit, shade = QColor(lit), QColor(shade)     # copies: the originals are cached
             lit.setAlpha(60)
             shade.setAlpha(60)
             rim.setAlpha(150)
@@ -713,66 +815,6 @@ class Canvas(QWidget):
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(rim, rim_width, Qt.DashLine if atom.ghost else Qt.SolidLine))
         painter.drawPath(ball)
-
-    def _draw_bond(self, painter, ends, atom_indices, faded):
-        """A stick between the ball surfaces: dark rim, each half in its atom's
-        colours, with round ends where it leaves the balls.  A half that belongs
-        to a translucent image is painted in its own layer."""
-        (a, middle, b), squash = ends
-        length = np.hypot(*(b - a))
-        if length < 1e-3:              # seen end-on
-            return
-        along = (b - a) / length
-        normal = np.array([-along[1], along[0]])
-        half = BOND_HALF_WIDTH * self.zoom
-        rim = min(max(0.2 * half, 1.4), 5.0)
-
-        def capsule(p0, p1, width, caps):
-            """Band from p0 to p1 of half width ``width``, closed by the outer
-            halves of elliptic caps (the round stick end seen at an angle) at
-            the ends in ``caps``: one polygon, no path booleans (they fail on
-            near-degenerate shapes and left black sticks)."""
-            u = p1 - p0
-            u = u / max(np.linalg.norm(u), 1e-9)
-            n = np.array([-u[1], u[0]])
-            reach = half * squash + (width - half)
-            t = np.linspace(np.pi / 2, -np.pi / 2, CAP_POINTS)[:, None]
-            arc = np.cos(t) * reach * u + np.sin(t) * width * n          # +n → tip → -n
-            capped = [any(c is end for c in caps) for end in (p0, p1)]
-            square = np.array([n * width, -n * width])
-            head = p1 + (arc if capped[1] else square)
-            tail = p0 - (arc if capped[0] else square)
-            return np.vstack([head, tail])
-
-        outline = capsule(a, b, half + rim, (a, b))
-        light_edge = a + normal * 0.35 * half            # beyond it (+normal): shaded side
-
-        def draw_half(p, end, k, pale, overlap):
-            side = -along if end is a else along        # this half: from the middle outwards
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(self.theme.outline))
-            p.drawPolygon(polygon_points(clip_half_plane(outline, middle - side * overlap, side)))
-            lit, shade = self._atom_colors(self.molecule.atoms[k].element, pale)
-            body = capsule(middle - side * overlap, end, half, (end,))
-            p.setBrush(lit)
-            p.drawPolygon(polygon_points(body))
-            p.setBrush(shade)
-            p.drawPolygon(polygon_points(clip_half_plane(body, light_edge, normal)))
-
-        layered = [self._translucent(pale) for pale in faded]
-        for n_half, (end, k, pale) in enumerate(((a, atom_indices[0], faded[0]),
-                                                 (b, atom_indices[1], faded[1]))):
-            # the first half reaches a little past the middle, under the second,
-            # so no anti-aliased seam shows between them
-            overlap = SEAM_OVERLAP if n_half == 0 and not any(layered) else 0.0
-            if layered[n_half]:
-                reach = half + rim + 2
-                corners = np.array([a, b])
-                lo, hi = corners.min(0) - reach, corners.max(0) + reach
-                self._translucent_layer(painter, QRectF(*lo, *(hi - lo)),
-                                        lambda p, e=end, k=k, f=pale: draw_half(p, e, k, f, 0.0))
-            else:
-                draw_half(painter, end, k, pale, overlap)
 
     # ------------------------------------------------------ symmetry elements
     def _displacement_primitives(self, screen):
@@ -832,6 +874,8 @@ class Canvas(QWidget):
         return [(d, 2, lambda p, c=c: draw(p, c)) for c, d in zip(screen, depth)]
 
     def _symmetry_primitives(self, result):
+        if not any(self.show[key] for key in ('planes', 'axes', 'inversion')):
+            return []
         centre = result.centre
         shown = np.vstack([self.molecule.positions, np.reshape(self._preview, (-1, 3))])
         # an empty locked molecule still shows its elements, to place atoms on

@@ -62,20 +62,29 @@ def test_character_table_fills(window, name):
 
 
 def test_sticks_end_on_the_ball_surfaces(window):
-    canvas = window.canvas
-    a, b = Atom('C', None, [0, 0, 0]), Atom('H', None, [1.09, 0, 0])
-    canvas.view_rotation = np.eye(3)                  # bond along the screen x axis
-    canvas.view_centre = np.zeros(3)
-    ((start, _, end), squash), _ = canvas._visible_stick(a.position, b.position, a, b)
-    assert squash == 0                    # in the screen plane: the round end is seen edge-on
-    canvas.view_rotation = pg.rotation([0, 1, 0], np.pi / 3)    # tilted by 60°: cos 30° = ½
-    assert np.isclose(canvas._visible_stick(a.position, b.position, a, b)[0][1], np.sin(np.pi / 3))
-    canvas.view_rotation = np.eye(3)
+    canvas, molecule = window.canvas, window.molecule
+
+    def sticks(distance, view):
+        molecule.set_atoms([Atom('C', None, [0, 0, 0]), Atom('H', None, [distance, 0, 0])])
+        canvas.view_rotation, canvas.view_centre = view, np.zeros(3)
+        return canvas.visible_sticks(molecule.positions, [(0, 1)])
+
+    _, ((start, _, end),), squash, _ = sticks(1.09, np.eye(3))      # along the screen x axis
+    assert squash == [0]                  # in the screen plane: the round end is seen edge-on
     trim = [np.sqrt(ball_radius(e) ** 2 - 0.105 ** 2) for e in ('C', 'H')]
-    assert np.isclose((start[0] - canvas.project([0, 0, 0])[0][0][0]) / canvas.zoom, trim[0])
-    assert np.isclose((canvas.project(b.position)[0][0][0] - end[0]) / canvas.zoom, trim[1])
-    close = Atom('C', None, [0.3, 0, 0])              # overlapping balls hide the stick
-    assert canvas._visible_stick(a.position, close.position, a, close) is None
+    centre = canvas.project([0, 0, 0])[0][0][0]
+    assert np.isclose((start[0] - centre) / canvas.zoom, trim[0])
+    assert np.isclose((end[0] - centre) / canvas.zoom, 1.09 - trim[1])
+    tilted = pg.rotation([0, 1, 0], np.pi / 3)                      # by 60°: cos 30° = sin 60°
+    assert np.isclose(sticks(1.09, tilted)[2], np.sin(np.pi / 3))
+    assert len(sticks(0.3, np.eye(3))[0]) == 0                      # hidden by the balls
+
+
+def test_qt_reads_the_polygons_as_given():
+    from ocellus.canvas import qt_polygons
+    points = np.random.default_rng(0).normal(0, 1e3, (4, 5, 2))
+    read = [[(p.x(), p.y()) for p in polygon] for polygon in qt_polygons(points)]
+    assert np.array_equal(read, points)
 
 
 # ------------------------------------------------- group list, displacement mode
@@ -464,7 +473,6 @@ def test_no_black_sticks_seen_from_the_side(window):
         molecule.add_atom(Atom.from_label(label, molecule.snap_to_element(np.array(p, float))))
     e1, e2 = np.array([np.cos(np.pi / 10), np.sin(np.pi / 10), 0]), np.array([0, 0, 1.0])
     outline = QtGui.QColor(canvas.theme.outline)
-    atoms = molecule.atoms
     checked, black = 0, []
     for relaxed in (False, True):
         if relaxed:
@@ -475,11 +483,8 @@ def test_no_black_sticks_seen_from_the_side(window):
             canvas.view_centre, canvas.pan, canvas.zoom = np.zeros(3), np.zeros(2), zoom
             image = canvas.grab().toImage()
             ratio = image.devicePixelRatio()
-            for i, j in molecule.bonds():
-                stick = canvas._visible_stick(x[i], x[j], atoms[i], atoms[j])
-                if stick is None:
-                    continue
-                (a, middle, b), _ = stick[0]
+            shown, screen, _, _ = canvas.visible_sticks(x, molecule.bonds())
+            for (i, j), (a, middle, b) in zip(np.array(molecule.bonds())[shown], screen):
                 for end in (a, b):
                     q = (middle + end) / 2
                     if np.linalg.norm(end - middle) < 6 or canvas.atom_at(*q) is not None:
