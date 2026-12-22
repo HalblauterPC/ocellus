@@ -20,13 +20,13 @@ class Drag:
         self.press = self.last = np.array([x, y], float)
 
     def move(self, x, y, modifiers):
-        """The cursor is at (x, y)."""
+        """Handles the cursor at (x, y)."""
 
     def release(self, x, y, dragged, modifiers):
-        """The button is up; ``dragged`` is False for a click."""
+        """Ends the drag when the button is up; ``dragged`` is False for a click."""
 
     def _step(self, x, y):
-        """Pixels since the last call."""
+        """Returns the pixels moved since the last call."""
         before, self.last = self.last, np.array([x, y], float)
         return self.last - before
 
@@ -44,7 +44,7 @@ class Rotate(Drag):
 
 
 class TurnInPlane(Drag):
-    """Turn about the view axis by the angle the cursor sweeps around the centre."""
+    """A drag that turns about the view axis by the angle the cursor sweeps around the centre."""
 
     def move(self, x, y, modifiers):
         canvas = self.canvas
@@ -70,7 +70,7 @@ class SelectRectangle(Drag):
 
 
 class DrawAtom(Drag):
-    """Place an atom; ``start``: the atom it is bonded to, or None."""
+    """A drag that places an atom; ``start``: the atom it is bonded to, or None."""
 
     def __init__(self, canvas, x, y, start):
         super().__init__(canvas, x, y)
@@ -92,7 +92,7 @@ class DrawAtom(Drag):
 
 
 class MoveSelection(Drag):
-    """Move the selection and the groups it belongs to, led by one atom."""
+    """A drag that moves the selection and the groups it belongs to, led by one atom."""
     edits = True
 
     def __init__(self, canvas, x, y, leader):
@@ -119,7 +119,8 @@ class MoveSelection(Drag):
 
 
 class MoveAtoms(MoveSelection):
-    """Follow the cursor.  Ctrl keeps the atom under it on its symmetry element;
+    """A drag that follows the cursor.
+    Ctrl keeps the atom under it on its symmetry element;
     Alt keeps the orbit in its irrep (displacing)."""
 
     def __init__(self, canvas, x, y, leader):
@@ -135,7 +136,7 @@ class MoveAtoms(MoveSelection):
 
 
 class MoveAlongAxis(MoveSelection):
-    """Follow an arrow of the atom ``arrows_on``, along x, y or z."""
+    """A drag that follows an arrow of the atom ``arrows_on``, along x, y or z."""
 
     def __init__(self, canvas, x, y, axis):
         super().__init__(canvas, x, y, canvas.arrows_on)

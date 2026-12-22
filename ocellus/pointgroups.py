@@ -1,9 +1,11 @@
 """Point groups as sets of 3×3 orthogonal matrices.
 
-Operations act on column vectors: x' = R x.  Every group has one
-standard orientation, with the symmetry elements along x, y, z where possible:
+Operations act on column vectors: x' = R x.
+Every group has one standard orientation, with the symmetry elements along x, y, z where possible:
 
-- principal axis along z; Cnv: one σv is the xz plane; Dn, Dnh, Dnd: one C2' along x;
+- principal axis along z;
+  Cnv: one σv is the xz plane;
+  Dn, Dnh, Dnd: one C2' along x;
   Cs: the mirror is the xy plane;
 - T, Td, Th, O, Oh: C2 (or C4) axes along x, y, z and a C3 along (1, 1, 1);
 - I, Ih: C2 axes along x, y, z and a C5 along (0, 1, φ).
@@ -35,12 +37,12 @@ def unit(v):
 
 
 def perpendicular(v):
-    """A unit vector perpendicular to v."""
+    """Returns a unit vector perpendicular to v."""
     return unit(np.cross(v, X_AXIS if abs(v[0]) < 0.9 * np.linalg.norm(v) else Y_AXIS))
 
 
 def powers(matrix):
-    """E, g, g², ... of an operation of finite order."""
+    """Returns E, g, g², ... of an operation of finite order."""
     out, g = [np.eye(3)], matrix
     while not np.allclose(g, np.eye(3), atol=1e-6) and len(out) < 2 * MAX_AXIS_ORDER:
         out.append(g)
@@ -49,7 +51,7 @@ def powers(matrix):
 
 
 def rotation(axis, angle):
-    """Rotation by ``angle`` about ``axis`` (right-handed, Rodrigues)."""
+    """Returns the rotation by ``angle`` about ``axis`` (right-handed, Rodrigues)."""
     a = unit(axis)
     k = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
     return np.eye(3) + sin(angle) * k + (1 - cos(angle)) * (k @ k)
@@ -61,17 +63,18 @@ def reflection(normal):
 
 
 def proper_rotation(axis, n):
-    """C_n: rotation by 2π/n."""
+    """Returns C_n, the rotation by 2π/n."""
     return rotation(axis, 2 * pi / n)
 
 
 def improper_rotation(axis, n):
-    """S_n: rotation by 2π/n followed by the reflection through the perpendicular plane."""
+    """Returns S_n, the rotation by 2π/n
+    followed by the reflection through the perpendicular plane."""
     return reflection(axis) @ rotation(axis, 2 * pi / n)
 
 
 def sign_normalized(v):
-    """Unit vector whose first non-zero component is positive (axes have no sign)."""
+    """Returns the unit vector whose first non-zero component is positive (axes have no sign)."""
     v = unit(v)
     for c in v:
         if abs(c) > 1e-6:
@@ -88,7 +91,7 @@ class OperationType:
 
 
 def _rotation_axis_angle(rot):
-    """Axis (sign-normalised) and angle in [0, 2π) of a proper rotation."""
+    """Returns the axis (sign-normalised) and angle in [0, 2π) of a proper rotation."""
     cos_angle = np.clip((np.trace(rot) - 1) / 2, -1, 1)
     antisymmetric = np.array([rot[2, 1] - rot[1, 2], rot[0, 2] - rot[2, 0], rot[1, 0] - rot[0, 1]])
     if np.linalg.norm(antisymmetric) > 1e-6:
@@ -102,7 +105,7 @@ def _rotation_axis_angle(rot):
 
 
 def _as_fraction(angle, max_denominator=4 * MAX_AXIS_ORDER):
-    """(n, k) with angle = 2πk/n, smallest n."""
+    """Returns (n, k) with angle = 2πk/n, smallest n."""
     for n in range(1, max_denominator + 1):
         k = round(angle * n / (2 * pi))
         if abs(angle - 2 * pi * k / n) < 1e-3:
@@ -111,7 +114,8 @@ def _as_fraction(angle, max_denominator=4 * MAX_AXIS_ORDER):
 
 
 def classify_operation(matrix) -> OperationType:
-    """E, C_n^k, i, σ or S_n^k.  An improper operation R = -Q (Q proper, angle α)
+    """Returns the OperationType: E, C_n^k, i, σ or S_n^k.
+    An improper operation R = -Q (Q proper, angle α)
     is a reflection times a rotation by α + π about the same axis."""
     r = np.asarray(matrix)
     proper = np.linalg.det(r) > 0
@@ -131,7 +135,7 @@ def classify_operation(matrix) -> OperationType:
 
 
 def describe_operation(matrix):
-    """Readable name, e.g. 'C3 about z', 'C3² about z', 'σ ⊥ (1, -1, 0)', 'i'."""
+    """Returns a readable name, e.g. 'C3 about z', 'C3² about z', 'σ ⊥ (1, -1, 0)', 'i'."""
     op = classify_operation(matrix)
     if op.kind in ('E', 'i'):
         return op.kind
@@ -144,13 +148,13 @@ def describe_operation(matrix):
 
 
 def _symbol(op):
-    """'C3', 'C3²', 'S6⁵' (without the axis)."""
+    """Returns the symbol 'C3', 'C3²', 'S6⁵' (without the axis)."""
     power = str(op.power).translate(SUPERSCRIPTS) if op.power > 1 else ''
     return f'{op.kind}{op.order}{power}'
 
 
 def index_of(operations, matrix, tol):
-    """Index of ``matrix`` in ``operations`` (max-norm within tol), or -1."""
+    """Returns the index of ``matrix`` in ``operations`` (max-norm within tol), or -1."""
     if len(operations) == 0:
         return -1
     deviation = np.abs(np.asarray(operations) - matrix).max(axis=(1, 2))
@@ -159,7 +163,7 @@ def index_of(operations, matrix, tol):
 
 
 def close_group(generators, tol=1e-3, limit=240):
-    """All products of the generators, or None if there are more than ``limit``."""
+    """Returns all products of the generators, or None if there are more than ``limit``."""
     ops = [np.eye(3)]
     for g in generators:
         if index_of(ops, g, tol) < 0:
@@ -185,7 +189,8 @@ AXIAL_GROUP_RE = re.compile(r'^([CDS])(\d+)([vhd]?)$')
 
 
 def standard_generators(name):
-    """Generators of the group ``name`` in the standard orientation (module docstring)."""
+    """Returns the generators of the group ``name``
+    in the standard orientation (module docstring)."""
     if name == 'C1':
         return []
     if name == 'Cs':
@@ -226,7 +231,7 @@ def standard_operations(name):
 
 @cache
 def group_names():
-    """Every group ocellus knows, largest first."""
+    """Returns every group ocellus knows, largest first."""
     names = ['C1', 'Cs', 'Ci', 'S4', 'S6', 'S8', 'T', 'Td', 'Th', 'O', 'Oh', 'I', 'Ih']
     for n in range(2, MAX_AXIS_ORDER + 1):
         names += [f'C{n}', f'C{n}v', f'C{n}h', f'D{n}', f'D{n}h', f'D{n}d']
@@ -235,7 +240,7 @@ def group_names():
 
 @cache
 def group_families():
-    """The groups by family, for menus: {family: [names, by n]}."""
+    """Returns the groups by family, for menus: {family: [names, by n]}."""
     families = {'C1, Cs, Ci': ['C1', 'Cs', 'Ci'], 'Cn': [], 'Cnv': [], 'Cnh': [], 'Dn': [],
                 'Dnh': [], 'Dnd': [], 'S2n': [], 'cubic, icosahedral': []}
     for name in sorted(group_names(), key=lambda g: (len(standard_operations(g)), g)):
@@ -266,7 +271,7 @@ class SymmetryElements:
 
 
 def symmetry_elements(operations):
-    """The distinct axes, mirror planes and the inversion centre of a group."""
+    """Returns the distinct axes, mirror planes and the inversion centre of a group."""
     axes, normals, has_inversion = [], [], False
     for r in operations:
         op = classify_operation(r)
@@ -288,7 +293,7 @@ def symmetry_elements(operations):
 
 
 def name_group(operations):
-    """Schoenflies name of a closed set of operations."""
+    """Returns the Schoenflies name of a closed set of operations."""
     elements = symmetry_elements(operations)
     rotations = [a for a in elements.axes if a.rotation_order > 1]
     if sum(a.rotation_order >= 3 for a in rotations) > 1:       # cubic or icosahedral
@@ -331,11 +336,12 @@ def _contains(operations, matrix, tol=0.08):
 
 
 def find_frames(operations, name, first=False, max_frames=12):
-    """Embeddings of group ``name``'s standard frame into a group of operations.
+    """Finds the embeddings of group ``name``'s standard frame into a group of operations.
 
     Returns rotation matrices F whose rows are the standard x, y, z axes in the
     current coordinates, such that F.T @ M @ F is in ``operations`` for every
-    standard operation M.  Frames differing only in axis signs count once.
+    standard operation M.
+    Frames differing only in axis signs count once.
     """
     operations = np.asarray(operations)
     generators = standard_generators(name)
@@ -374,7 +380,7 @@ def find_frames(operations, name, first=False, max_frames=12):
 
 @cache
 def subgroups(name):
-    """The groups of group_names() that fit into group ``name``, largest first."""
+    """Returns the groups of group_names() that fit into group ``name``, largest first."""
     operations = standard_operations(name)
     return tuple(sub for sub in group_names()
                  if len(operations) % len(standard_operations(sub)) == 0
@@ -390,7 +396,7 @@ class Irrep:
 
 
 def _multiplication_table(operations):
-    """table[a, b]: index of a·b, the operation with the largest overlap tr(gᵀ a b)."""
+    """Returns table[a, b]: index of a·b, the operation with the largest overlap tr(gᵀ a b)."""
     n = len(operations)
     products = operations[:, None] @ operations[None]
     return (products.reshape(-1, 9) @ operations.reshape(n, 9).T).argmax(1).reshape(n, n)
@@ -398,7 +404,8 @@ def _multiplication_table(operations):
 
 @cache
 def _group_structure(name):
-    """Multiplication table, inverses and conjugacy classes of the standard operations."""
+    """Returns the multiplication table, inverses and conjugacy classes
+    of the standard operations."""
     ops = standard_operations(name)
     order = len(ops)
     table = _multiplication_table(ops)
@@ -414,14 +421,15 @@ def _group_structure(name):
 
 
 def conjugacy_classes(name):
-    """Indices of the standard operations in each class; the identity's class first."""
+    """Returns the indices of the standard operations in each class;
+    the identity's class first."""
     class_of = _group_structure(name)[2]
     return [list(np.where(class_of == k)[0]) for k in range(class_of.max() + 1)]
 
 
 @cache
 def character_table(name):
-    """Real irreps of ``name`` with Mulliken labels, by Burnside's method:
+    """Returns the real irreps of ``name`` with Mulliken labels, by Burnside's method:
     the characters are the common eigenvectors of the class multiplication matrices."""
     ops = standard_operations(name)
     order = len(ops)
@@ -460,14 +468,15 @@ def character_table(name):
 
 
 def _irrep_order(irrep):
-    """Textbook order: g before u (' before ''), then A, B, E, T, G, H."""
+    """Returns the textbook order: g before u (' before ''), then A, B, E, T, G, H."""
     label = irrep.label
     return ("''" in label or label.endswith('u'), 'ABETGH'.index(label[0]), label)
 
 
 def _mulliken_labels(name, ops, irreps):
-    """Mulliken labels of [(dimension, characters)]: A or B by the principal
-    operation, subscripts 1 and 2 by C2' or σv, g and u by i, ' and '' by σh."""
+    """Returns the Mulliken labels of [(dimension, characters)]:
+    A or B by the principal operation,
+    subscripts 1 and 2 by C2' or σv, g and u by i, ' and '' by σh."""
     def character(chars, matrix):
         return chars[index_of(ops, matrix, 1e-4)]
 
@@ -488,8 +497,8 @@ def _mulliken_labels(name, ops, irreps):
 
 
 def _cubic_labels(name, character, irreps):
-    """A, E, T, G, H with the subscripts of A and T: by σd in Td, by C4 in O and
-    Oh, by C5 in I and Ih (there only T)."""
+    """Returns the A, E, T, G, H labels with the subscripts of A and T:
+    by σd in Td, by C4 in O and Oh, by C5 in I and Ih (there only T)."""
     letters = {1: 'A', 2: 'E', 3: 'T', 4: 'G', 5: 'H'}
     labels = []
     for dim, chars in irreps:
@@ -541,7 +550,7 @@ def _axial_labels(name, character, irreps):
 
 
 def decompose(name, characters):
-    """Irreps in a real representation given by its characters, e.g. 'A1 + E'."""
+    """Returns the irreps in a real representation given by its characters, e.g. 'A1 + E'."""
     parts = []
     for irrep in character_table(name):
         multiplicity = np.dot(characters, irrep.characters) / len(characters)
@@ -560,8 +569,9 @@ def _is_merged_pair(irrep):
 # ------------------------------------------- character-table headers and functions
 @cache
 def labelled_classes(name):
-    """[(header, operation indices)] in textbook order: E, rotations (highest order
-    first, C2 before C2′ before C2″), i, improper rotations, mirrors (σh, σv, σd)."""
+    """Returns [(header, operation indices)] in textbook order:
+    E, rotations (highest order first, C2 before C2′ before C2″),
+    i, improper rotations, mirrors (σh, σv, σd)."""
     ops = standard_operations(name)
     rows = []
     for members in conjugacy_classes(name):
@@ -591,7 +601,7 @@ def labelled_classes(name):
 
 
 def _class_header(name, members, types, first):
-    """'E', '2C3', '3σv', 'C2′', 'σ(xz)', ... for one class."""
+    """Returns the header of one class: 'E', '2C3', '3σv', 'C2′', 'σ(xz)', ..."""
     size = '' if len(members) == 1 else str(len(members))
     if first.kind in ('E', 'i'):
         return size + first.kind
@@ -611,7 +621,7 @@ def _along(v, axis):
 
 
 def _plane_kind(name, normals):
-    """h, v or d for mirror planes (Mulliken's subscripts)."""
+    """Returns h, v or d for mirror planes (Mulliken's subscripts)."""
     if name in CUBIC:
         if name in ('I', 'Ih'):
             return ''
@@ -624,7 +634,8 @@ def _plane_kind(name, normals):
 
 
 def _c2_kind(name, axes):
-    """'' for C2 along the principal axis (or coordinate axes in cubic groups), ′ or ″ otherwise."""
+    """Returns '' for C2 along the principal axis
+    (or coordinate axes in cubic groups), ′ or ″ otherwise."""
     if name in CUBIC:
         on_axes = any(_along(a, e) for a in axes for e in (X_AXIS, Y_AXIS, Z_AXIS))
         return '' if on_axes or name in ('I', 'Ih') else '′'
@@ -634,8 +645,8 @@ def _c2_kind(name, axes):
 
 
 def _needs_direction(name, op_type):
-    """Several single-operation classes of the same kind (C2 or σ, e.g. in C2v,
-    D2h) are told apart by their axis or plane."""
+    """Returns whether several single-operation classes of the same kind
+    (C2 or σ, e.g. in C2v, D2h) are told apart by their axis or plane."""
     if op_type.kind not in ('C', 's') or (op_type.kind == 'C' and op_type.order != 2):
         return False
     ops = standard_operations(name)
@@ -644,7 +655,7 @@ def _needs_direction(name, op_type):
 
 
 def _direction(op_type):
-    """'(z)' for an axis, '(xy)' for a plane (named by the axes it contains)."""
+    """Returns '(z)' for an axis, '(xy)' for a plane (named by the axes it contains)."""
     names = 'xyz'
     k = int(np.argmax(np.abs(op_type.axis)))
     if op_type.kind == 's':
@@ -653,10 +664,11 @@ def _direction(op_type):
 
 
 def irrep_functions(name, irrep):
-    """Which of x, y, z and Rx, Ry, Rz transform as ``irrep``, e.g. '(x, y)', 'Rz'.
+    """Returns which of x, y, z and Rx, Ry, Rz transform as ``irrep``, e.g. '(x, y)', 'Rz'.
 
-    By the projection operator P = Σ χ(g) g; the standard frame aligns the
-    irrep bases with x, y, z, so each function lands in one irrep.
+    By the projection operator P = Σ χ(g) g;
+    the standard frame aligns the irrep bases with x, y, z,
+    so each function lands in one irrep.
     """
     ops = standard_operations(name)
     vector = sum(c * g for c, g in zip(irrep.characters, ops))
@@ -670,7 +682,8 @@ def irrep_functions(name, irrep):
 
 
 def character_table_rows(name):
-    """For display: class headers, and per irrep (label, character per class, functions)."""
+    """Returns the class headers and the rows per irrep, for display:
+    (label, character per class, functions)."""
     classes = labelled_classes(name)
     headers = [header for header, _ in classes]
     rows = [(irrep.label, [float(irrep.characters[members[0]]) for _, members in classes],

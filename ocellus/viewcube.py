@@ -10,8 +10,8 @@ from .shapes import point
 
 
 class ViewCube:
-    """A paper cube whose faces are named by the axes they face; a click on a
-    face, an edge or a corner looks along it."""
+    """A paper cube whose faces are named by the axes they face;
+    a click on a face, an edge or a corner looks along it."""
 
     HALF = 26          # px, half the edge of the view cube (times ui_scale)
     ZONE = 0.55        # face coordinate beyond which a click means an edge or corner
@@ -27,8 +27,9 @@ class ViewCube:
         return np.array([self.canvas.width() - margin, margin])
 
     def _point_at(self, x, y):
-        """The point of the view cube (cube coordinates in [-1, 1]) under the
-        screen point, on a face turned to the viewer; None if off the cube."""
+        """Returns the point of the view cube (cube coordinates in [-1, 1]) under the
+        screen point, on a face turned to the viewer;
+        None if off the cube."""
         h = self.HALF * self.canvas.ui_scale
         q = (np.array([x, y]) - self.centre()) / h * [1, -1]
         r = self.canvas.view_rotation
@@ -46,8 +47,9 @@ class ViewCube:
         return None if best is None else best[1]
 
     def direction_at(self, x, y):
-        """Face, edge or corner of the view cube under the screen point, as a
-        direction with components -1, 0, 1; None if off the cube."""
+        """Returns the face, edge or corner of the view cube under the screen point,
+        as a direction with components -1, 0, 1;
+        None if off the cube."""
         p = self._point_at(x, y)
         if p is None:
             return None
@@ -62,7 +64,7 @@ class ViewCube:
             return QPointF(centre[0] + h * q[0], centre[1] - h * q[1])
 
         def face_rectangle(k, sign, lo, hi):
-            """Rectangle on face (k, sign) over the face coordinates [lo, hi]²."""
+            """Returns the rectangle on face (k, sign) over the face coordinates [lo, hi]²."""
             j, m = [a for a in range(3) if a != k]
             corners = []
             for u, v in ((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])):
@@ -102,7 +104,7 @@ class ViewCube:
 
 
 def draw_triad(canvas, painter):
-    """The coordinate axes x, y, z in the bottom left corner, ink on paper."""
+    """Draws the coordinate axes x, y, z in the bottom left corner, ink on paper."""
     length = 22 * canvas.ui_scale
     origin = np.array([34 * canvas.ui_scale, canvas.height() - 52 * canvas.ui_scale])
     r = canvas.view_rotation

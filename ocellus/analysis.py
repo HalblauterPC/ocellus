@@ -1,10 +1,10 @@
 """Symmetry analysis of a molecule: groups, frame, orbits, site groups, irreps.
 
-The electrons see the nuclear charges and positions, not the masses.  So there
-are two groups: the **electronic group** ignores isotopes, the **description
-group** tells them apart and is the group the geometry is written in.  The user may describe the
-geometry in any subgroup of the highest description group that fits a
-standard frame.
+The electrons see the nuclear charges and positions, not the masses.
+So there are two groups: the **electronic group** ignores isotopes,
+the **description group** tells them apart and is the group the geometry is written in.
+The user may describe the geometry in any subgroup of the highest description group
+that fits a standard frame.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class Analysis:
 
 
 def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None):
-    """Analyse ``atoms`` (a list of Atom).
+    """Analyses ``atoms`` (a list of Atom).
 
     locked_group: the positions are already exact and in this group's standard
     frame, centred at the origin (the molecule's locked mode).
@@ -130,8 +130,8 @@ def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_in
 
 
 def _fitting_frames_infinite(centred, labels, tol):
-    """{group: frames} for a lone atom or a linear molecule, whose groups are the
-    finite subgroups of D∞h or C∞v."""
+    """Returns {group: frames} for a lone atom or a linear molecule,
+    whose groups are the finite subgroups of D∞h or C∞v."""
     frames = sym.linear_frames(centred)
     matcher = sym.AtomMatcher(centred, labels, tol)
     fitting = {}
@@ -144,7 +144,7 @@ def _fitting_frames_infinite(centred, labels, tol):
 
 
 def _site_groups_and_irreps(result):
-    """Site group of each atom, and the irreps its orbit's displacements span
+    """Sets the site group of each atom, and the irreps its orbit's displacements span
     (each totally symmetric one is a coordinate that keeps the group)."""
     n = len(result.orbit)
     result.site_group, result.orbit_irreps = [''] * n, [''] * n
@@ -160,9 +160,9 @@ def _site_groups_and_irreps(result):
 
 
 def _origin_shift(result, symmetrized):
-    """If the group leaves a line or plane fixed (Cn, Cnv, Cs), the centroid is
-    not the only choice of origin: put the most central atom on all symmetry
-    elements there (C in CH3D, O in H2O)."""
+    """Returns the origin shift: if the group leaves a line or plane fixed (Cn, Cnv, Cs),
+    the centroid is not the only choice of origin:
+    put the most central atom on all symmetry elements there (C in CH3D, O in H2O)."""
     on_all_elements = [i for i, s in enumerate(result.site_group)
                        if s == result.description_group]
     stacked = np.vstack([g - np.eye(3) for g in result.operations])
@@ -175,7 +175,7 @@ def _origin_shift(result, symmetrized):
 
 
 def _choose_representatives(result, symmetrized, flips):
-    """Pick the representative of each orbit and the axis signs of the frame:
+    """Picks the representative of each orbit and the axis signs of the frame:
     the image with the most zero coordinates, then the most positive ones."""
     def score(v):
         zeros = int(np.sum(np.abs(v) < 1e-4))
@@ -197,7 +197,7 @@ def _choose_representatives(result, symmetrized, flips):
 
 
 def standard_coordinates(positions, result):
-    """Symmetrised positions in the standard frame of the description group."""
+    """Returns the symmetrised positions in the standard frame of the description group."""
     centred = np.asarray(positions, float) - result.centre
     if result.perms is not None:
         centred = sym.symmetrize(centred, result.perms, result.operations)

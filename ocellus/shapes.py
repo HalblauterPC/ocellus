@@ -12,7 +12,7 @@ from .elements import colors
 
 
 def paper_pixmap(rgb, grain, size=256):
-    """Background tile: base colour, noise and horizontal fibres."""
+    """Returns the background tile: base colour, noise and horizontal fibres."""
     rng = np.random.default_rng(1)
     noise = rng.normal(0, 3.2 * grain, (size, size))
     fibres = rng.normal(0, grain, (size, size)).cumsum(1) * 0.08
@@ -34,7 +34,7 @@ FADE = 0.6              # faded symmetry images: this much of the colour is pape
 
 
 def clip_half_plane(points, origin, direction):
-    """The part of a polygon (n, 2 or more coordinates) on the side of the line
+    """Returns the part of a polygon (n, 2 or more coordinates) on the side of the line
     through ``origin`` that ``direction`` points to (Sutherland-Hodgman, one edge)."""
     if len(points) == 0:
         return points
@@ -52,9 +52,10 @@ def clip_half_plane(points, origin, direction):
 
 
 def _stick_templates():
-    """The outline of half a stick, from its square end in the middle to its round
-    end at the ball, and the part of it in shade.  Rows: (0 at the middle or 1 at
-    the end, along the stick in units of the cap's reach, across in half widths)."""
+    """Returns the outline of half a stick, from its square end in the middle to its round
+    end at the ball, and the part of it in shade.
+    Rows: (0 at the middle or 1 at the end, along the stick in units of the cap's reach,
+    across in half widths)."""
     t = np.linspace(pi / 2, -pi / 2, CAP_POINTS)
     cap = np.stack([np.ones(CAP_POINTS), np.cos(t), np.sin(t)], axis=1)
     outline = np.vstack([cap, [(0, 0, -1), (0, 0, 1)]])
@@ -65,11 +66,12 @@ STICK_OUTLINE, STICK_SHADE = _stick_templates()
 
 
 def stick_polygons(screen, squash, half, rim, overlap):
-    """Polygons of m sticks: (rims, bodies, shaded parts), each (m, 2, points, 2)
-    for the halves towards the first and the second atom.
+    """Returns the polygons of m sticks: (rims, bodies, shaded parts),
+    each (m, 2, points, 2) for the halves towards the first and the second atom.
 
-    screen: (m, 3, 2), start, middle and end of each stick; squash: (m,), short
-    over long axis of its round ends; half, rim: half width and rim width in px;
+    screen: (m, 3, 2), start, middle and end of each stick;
+    squash: (m,), short over long axis of its round ends;
+    half, rim: half width and rim width in px;
     overlap: (m,), px the first half reaches past the middle."""
     along = screen[:, 2] - screen[:, 0]
     along /= np.linalg.norm(along, axis=1)[:, None]
@@ -89,9 +91,9 @@ def stick_polygons(screen, squash, half, rim, overlap):
 
 
 def qt_polygons(points):
-    """The QPolygonF of each row of (n, points, 2).  Qt reads them from one binary
-    stream (count, then x, y as big-endian doubles): about 20 times faster than
-    creating every QPointF in Python."""
+    """Returns the QPolygonF of each row of (n, points, 2).
+    Qt reads them from one binary stream (count, then x, y as big-endian doubles):
+    about 20 times faster than creating every QPointF in Python."""
     n, size = points.shape[:2]
     records = np.empty(n, [('size', '>u4'), ('points', '>f8', (size, 2))])
     records['size'], records['points'] = size, points
@@ -103,7 +105,7 @@ def qt_polygons(points):
 
 
 def draw_arrow(painter, a, b, color, width=2.2, head=9.0):
-    """An arrow from a to b (screen points) with a head of ``head`` px."""
+    """Draws an arrow from a to b (screen points) with a head of ``head`` px."""
     length = np.hypot(*(b - a))
     if length < 2:
         return
@@ -118,7 +120,7 @@ def draw_arrow(painter, a, b, color, width=2.2, head=9.0):
 
 @cache
 def ball_colors(element, paper=None):
-    """(lit, shaded) colours of an atom, mixed with the ``paper`` colour if given."""
+    """Returns the (lit, shaded) colours of an atom, mixed with the ``paper`` colour if given."""
     lit, shade = (QColor(c) for c in colors(element))
     if paper is not None:
         for c in (lit, shade):

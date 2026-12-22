@@ -1,12 +1,14 @@
 """Internal coordinates and geometry targets solved under symmetry.
 
-One mechanism for setting a measured value and for Relax: a list of targets (internal coordinate,
-value, weight) is met in least squares while the geometry moves only along
-totally symmetric displacements, x = x0 + S c.  Such a displacement of a
-symmetric geometry is symmetric itself, so every step keeps the group exactly.
+One mechanism for setting a measured value and for Relax:
+a list of targets (internal coordinate, value, weight) is met in least squares
+while the geometry moves only along totally symmetric displacements, x = x0 + S c.
+Such a displacement of a symmetric geometry is symmetric itself,
+so every step keeps the group exactly.
 
-Internally angles are radians; ``to_display`` and ``from_display`` convert to
-Å and degrees.  Gradients are the rows of Wilson's B matrix.
+Internally angles are radians;
+``to_display`` and ``from_display`` convert to Å and degrees.
+Gradients are the rows of Wilson's B matrix.
 """
 from __future__ import annotations
 
@@ -49,8 +51,8 @@ class Internal:
         return float(np.arctan2(np.linalg.norm(b2) * np.dot(b1, n), np.dot(m, n)))
 
     def gradient(self, positions):
-        """d value / d positions, shape (n atoms, 3); zero where undefined
-        (an angle of 0 or 180°, a dihedral with three atoms on a line)."""
+        """Returns the gradient d value / d positions, shape (n atoms, 3);
+        zero where undefined (an angle of 0 or 180°, a dihedral with three atoms on a line)."""
         positions = np.asarray(positions, float)
         grad = np.zeros_like(positions)
         p = [positions[i] for i in self.atoms]
@@ -89,7 +91,8 @@ class Internal:
         return grad
 
     def difference(self, value, target):
-        """value - target; dihedrals wrapped into (-π, π]."""
+        """Returns value - target;
+        dihedrals wrapped into (-π, π]."""
         delta = value - target
         if self.periodic:
             delta = -((-delta + np.pi) % (2 * np.pi) - np.pi)
@@ -114,19 +117,20 @@ class Target:
     exact: bool = False     # met first; the others move only where it leaves room
 
     def error(self, positions):
-        """Weighted residual."""
+        """Returns the weighted residual."""
         d = self.coordinate.difference(self.coordinate.value(positions), self.value)
         return np.sqrt(self.weight) * d
 
     def row(self, positions):
-        """Weighted gradient of the residual, flattened."""
+        """Returns the weighted gradient of the residual, flattened."""
         return np.sqrt(self.weight) * self.coordinate.gradient(positions).ravel()
 
 
 @dataclass(frozen=True)
 class Straight:
-    """a-b-c on a line: the unit vectors from b to a and c cancel.  Their sum has
-    the length 2 cos(θ/2), close to π - θ in radians, and is smooth at its goal,
+    """a-b-c on a line: the unit vectors from b to a and c cancel.
+    Their sum has the length 2 cos(θ/2), close to π - θ in radians,
+    and is smooth at its goal,
     where the angle itself has a kink that stalls the solver."""
     atoms: tuple[int, int, int]
     weight: float = 1.0
@@ -137,12 +141,12 @@ class Straight:
         return [(v / r, r) for v in (a - b, c - b) for r in [max(np.linalg.norm(v), 1e-9)]]
 
     def error(self, positions):
-        """Weighted residual, a vector."""
+        """Returns the weighted residual, a vector."""
         (e1, _), (e2, _) = self._arms(positions)
         return np.sqrt(self.weight) * (e1 + e2)
 
     def row(self, positions):
-        """Weighted gradients of its three components, (3, 3n)."""
+        """Returns the weighted gradients of its three components, (3, 3n)."""
         a, b, c = self.atoms
         d1, d2 = ((np.eye(3) - np.outer(e, e)) / r for e, r in self._arms(positions))
         rows = np.zeros((3, *positions.shape))
@@ -152,8 +156,9 @@ class Straight:
 
 @dataclass(frozen=True)
 class Contacts:
-    """Pairs of atoms pushed apart to at least ``minimum`` Å; farther apart they
-    do nothing.  Most of the many pairs are, so only the others get a row."""
+    """Pairs of atoms pushed apart to at least ``minimum`` Å;
+    farther apart they do nothing.
+    Most of the many pairs are, so only the others get a row."""
     pairs: np.ndarray       # (m, 2) atom indices
     minimum: np.ndarray     # (m,) Å
     weight: float = 1.0
@@ -166,12 +171,12 @@ class Contacts:
         return close, vector[close], distance[close]
 
     def errors(self, positions):
-        """Weighted residuals of the pairs that are too close."""
+        """Returns the weighted residuals of the pairs that are too close."""
         close, _, distance = self._too_close(positions)
         return np.sqrt(self.weight) * (distance - self.minimum[close])
 
     def rows(self, positions):
-        """Weighted gradients of ``errors``, flattened per pair."""
+        """Returns the weighted gradients of ``errors``, flattened per pair."""
         close, vector, distance = self._too_close(positions)
         gradient = (np.sqrt(self.weight) * vector
                     / np.where(distance > 0, distance, 1.0)[:, None])
@@ -186,8 +191,9 @@ NO_CONTACTS = Contacts(np.zeros((0, 2), int), np.zeros(0))
 
 
 def symmetric_basis(group, operations, perms, orbit, free_orbits):
-    """S: orthonormal columns (3n, m) spanning the totally symmetric
-    displacements of the atoms in ``free_orbits``; flattened rows (atom, xyz).
+    """Returns S: orthonormal columns (3n, m) spanning the totally symmetric
+    displacements of the atoms in ``free_orbits``;
+    flattened rows (atom, xyz).
     Moving along them keeps every operation of the group."""
     n = len(orbit)
     label = disp.totally_symmetric(group)
@@ -209,9 +215,10 @@ class Solution:
 
 
 def _step(jacobian, r, n_exact):
-    """Gauss-Newton step: the minimum-norm step that meets the exact targets
-    (the first ``n_exact`` rows, linearised), plus the least-squares step for
-    the others in the null space of the exact ones."""
+    """Returns the Gauss-Newton step:
+    the minimum-norm step that meets the exact targets
+    (the first ``n_exact`` rows, linearised),
+    plus the least-squares step for the others in the null space of the exact ones."""
     if not n_exact:
         return np.linalg.lstsq(jacobian, -r, rcond=1e-10)[0]
     a, b = jacobian[:n_exact], jacobian[n_exact:]
@@ -227,13 +234,16 @@ def _step(jacobian, r, n_exact):
 
 def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
           tol=1e-12, max_steps=100, gain=0.0, longest=np.inf):
-    """Meet the targets and contacts in weighted least squares, moving only along the
-    columns of ``basis``.  Gauss-Newton with minimum-norm steps (so the
-    geometry moves as little as needed) and step halving when the error grows.
-    Exact targets are met first; the others are fitted in the room they leave.
-    Stops when a step moves no coordinate by more than ``settled`` (Å) or lowers
-    the error by less than the fraction ``gain``; no step moves a coordinate by
-    more than ``longest`` (Å), as the gradients hold only for short ones."""
+    """Meets the targets and contacts in weighted least squares,
+    moving only along the columns of ``basis``.
+    Gauss-Newton with minimum-norm steps
+    (so the geometry moves as little as needed) and step halving when the error grows.
+    Exact targets are met first;
+    the others are fitted in the room they leave.
+    Stops when a step moves no coordinate by more than ``settled`` (Å)
+    or lowers the error by less than the fraction ``gain``;
+    no step moves a coordinate by more than ``longest`` (Å),
+    as the gradients hold only for short ones."""
     x = np.asarray(positions, float).copy()
     shape = x.shape
 

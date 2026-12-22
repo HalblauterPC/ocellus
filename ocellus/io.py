@@ -2,9 +2,10 @@
 
 The Qray format:
 - atom labels: ``C``, isotopes ``H(2)`` (also ``D``, ``T``), ghost atoms ``H*``
-- blocks: ``geometry { ... }`` or ``geometry ( ... )``; a newline counts as a comma,
-  empty items mean nothing, ``#`` starts a comment, no ``end``
-- keywords are case-insensitive; errors point to the line
+- blocks: ``geometry { ... }`` or ``geometry ( ... )``;
+  a newline counts as a comma, empty items mean nothing, ``#`` starts a comment, no ``end``
+- keywords are case-insensitive;
+  errors point to the line
 - coordinates in Å
 """
 from __future__ import annotations
@@ -34,20 +35,22 @@ class InputError(ValueError):
 
 
 def format_number(x, digits=6):
-    """Shortest decimal form with at most ``digits`` decimals ('0' for ±0)."""
+    """Returns the shortest decimal form with at most ``digits`` decimals ('0' for ±0)."""
     s = f'{x:.{digits}f}'.rstrip('0').rstrip('.')
     return '0' if s in ('-0', '') else s
 
 
 def read_file(path):
-    """Text of a file: UTF-8, with or without a byte order mark; bytes of older
-    encodings (in comments) are replaced."""
+    """Returns the text of a file:
+    UTF-8, with or without a byte order mark;
+    bytes of older encodings (in comments) are replaced."""
     return Path(path).read_text(encoding='utf-8-sig', errors='replace')
 
 
 # ----------------------------------------------------------------------- xyz
 def write_xyz(atoms, comment=''):
-    """atoms: list of Atom.  The element column carries the full label."""
+    """Returns the xyz text of ``atoms`` (a list of Atom).
+    The element column carries the full label."""
     lines = [str(len(atoms)), comment]
     for a in atoms:
         x, y, z = a.position
@@ -56,10 +59,11 @@ def write_xyz(atoms, comment=''):
 
 
 def read_xyz(text):
-    """Returns a list of Atom.  Blank lines before the count and between the
-    atoms are skipped; the line after the count is the comment (it may be
-    empty, or missing if the atoms start at once); anything after the
-    announced atoms (more frames) is ignored."""
+    """Returns a list of Atom.
+    Blank lines before the count and between the atoms are skipped;
+    the line after the count is the comment (it may be empty,
+    or missing if the atoms start at once);
+    anything after the announced atoms (more frames) is ignored."""
     lines = text.splitlines()
     first = next((k for k, line in enumerate(lines) if line.strip()), 0)
     try:
@@ -85,7 +89,7 @@ def _looks_like_atom(line):
 
 
 def _atom(words, line):
-    """One atom line: label x y z."""
+    """Parses one atom line: label x y z."""
     if len(words) < 4:
         raise InputError(f'expected an atom line "label x y z", got {" ".join(words)!r}', line)
     try:
@@ -102,12 +106,14 @@ MIN_ANGLE, MAX_ANGLE = 5.0, 175.0       # degrees: a direction defined by two ot
 
 
 def write_zmatrix(atoms, bonds=()):
-    """The atoms, in their order, as the lines of a Gaussian Z-matrix: element,
-    then bond, angle and dihedral partner with their values (Å, degrees).
+    """Returns the atoms, in their order, as the lines of a Gaussian Z-matrix:
+    element, then bond, angle and dihedral partner with their values (Å, degrees).
 
-    ORCA reads the file with ``* gzmtfile 0 1 name.gzmt``; for Gaussian the lines go
-    below the charge and multiplicity.  Where atoms are in line a dummy atom X
-    goes before them, as Gaussian allows no angle of 180°.  Isotopes are left out."""
+    ORCA reads the file with ``* gzmtfile 0 1 name.gzmt``;
+    for Gaussian the lines go below the charge and multiplicity.
+    Where atoms are in line a dummy atom X goes before them,
+    as Gaussian allows no angle of 180°.
+    Isotopes are left out."""
     if any(a.ghost for a in atoms):
         raise ValueError('Gaussian and ORCA write ghost atoms differently; delete them first')
     neighbours = [set() for _ in atoms]
@@ -139,8 +145,9 @@ def write_zmatrix(atoms, bonds=()):
 
 
 def _zmatrix_partners(position, placed, bonded):
-    """Up to three placed points that fix ``position`` by a distance, an angle and a
-    dihedral, bonded and near ones first; None if all are in line with it."""
+    """Returns up to three placed points that fix ``position`` by a distance, an angle and a
+    dihedral, bonded and near ones first;
+    or None if all are in line with it."""
     def by_distance(points, centre):
         return sorted(points, key=lambda k: np.linalg.norm(placed[k] - centre))
 
@@ -174,7 +181,8 @@ class QrayGeometry:
 
 
 def write_qray(group, asym, digits=6, title=None, electronic_group=None):
-    """asym: [(label, position)] of the unique atoms in the group's standard frame."""
+    """Returns the Qray geometry block;
+    asym: [(label, position)] of the unique atoms in the group's standard frame."""
     rows = [(lab, [format_number(c, digits) for c in p]) for lab, p in asym]
     w_label = max([len(r[0]) for r in rows] + [2]) + 1
     w_coord = [max([len(r[1][k]) for r in rows] + [1]) for k in range(3)]
@@ -192,8 +200,8 @@ def write_qray(group, asym, digits=6, title=None, electronic_group=None):
 def read_qray(text, base_dir=None):
     """Reads the first ``geometry`` block.
 
-    With ``group`` the atom lines are the unique atoms and are checked for near
-    misses; without it they are all atoms (inline or from ``file``).
+    With ``group`` the atom lines are the unique atoms and are checked for near misses;
+    without it they are all atoms (inline or from ``file``).
     """
     items, open_line = _geometry_items(text)
     geo = QrayGeometry()
@@ -240,7 +248,7 @@ def _group_name(word, line):
 
 
 def _geometry_items(text):
-    """Items of the first geometry block: [(words, line)], and the block's line."""
+    """Returns the items of the first geometry block: [(words, line)], and the block's line."""
     lines = [raw.split('#')[0] for raw in text.splitlines()]
     flat = '\n'.join(lines)
     m = re.search(r'\bgeometry\b\s*([{(])', flat, re.I)
@@ -261,7 +269,7 @@ def _geometry_items(text):
 
 
 def _check_near_misses(geo, atom_lines):
-    """Distinct generated atoms must not nearly coincide."""
+    """Checks that distinct generated atoms must not nearly coincide."""
     ops = pg.standard_operations(geo.group)
     expanded = sym.expand([(None, a.position) for a in geo.atoms], ops)
     for i, j, d in sym.close_pairs([q for _, q, _, _ in expanded]):
@@ -282,7 +290,7 @@ BOHR = 0.529177210544       # Å (CODATA 2022)
 
 
 def scan_block(at_file, kind, direction_file, displacement, steps=10):
-    """A Qray scan block from the reference to the drawn displacement:
+    """Returns a Qray scan block from the reference to the drawn displacement:
     λ is the sum of the atomic displacement lengths in bohr."""
     length = float(np.linalg.norm(displacement, axis=1).sum()) / BOHR
     return (f'scan {{\n'

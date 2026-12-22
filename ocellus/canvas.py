@@ -1,8 +1,8 @@
 """3D view of the molecule, drawn with QPainter in a flat paper style.
 
-Everything drawn is a primitive (depth, layer, draw function); primitives are
-painted back to front, so atoms, bonds, planes and axes overlap correctly.  At
-equal depth the higher layer is on top.
+Everything drawn is a primitive (depth, layer, draw function);
+primitives are painted back to front, so atoms, bonds, planes and axes overlap correctly.
+At equal depth the higher layer is on top.
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ class Canvas(QWidget):
         self.update()
 
     def project(self, positions):
-        """Screen coordinates (n, 2) and depths (n,), larger depth = nearer."""
+        """Returns the screen coordinates (n, 2) and depths (n,), larger depth = nearer."""
         q = (np.asarray(positions, float).reshape(-1, 3) - self.view_centre) @ self.view_rotation.T
         sx = self.width() / 2 + self.pan[0] + q[:, 0] * self.zoom
         sy = self.height() / 2 + self.pan[1] - q[:, 1] * self.zoom
@@ -122,7 +122,7 @@ class Canvas(QWidget):
         return float(((np.asarray(position) - self.view_centre) @ self.view_rotation.T)[2])
 
     def atom_at(self, x, y):
-        """Nearest atom under the screen point, or None."""
+        """Returns the nearest atom under the screen point, or None."""
         atoms = self.molecule.atoms
         if not atoms:
             return None
@@ -133,7 +133,7 @@ class Canvas(QWidget):
         return int(hits[np.argmax(depth[hits])]) if len(hits) else None
 
     def hidden_atoms(self):
-        """The symmetry images, when only the asymmetric unit is shown."""
+        """Returns the symmetry images, when only the asymmetric unit is shown."""
         if self.show['images'] != 'hidden' or not self.molecule.atoms:
             return set()
         try:
@@ -153,9 +153,10 @@ class Canvas(QWidget):
         painter.end()
 
     def draw_scene(self, painter):
-        """Everything on the paper.  As a figure (``self.figure``) only the
-        molecule, its symmetry elements and displacements: no selection, hover,
-        preview, measurements, arrows, hints, triad or cube."""
+        """Draws everything on the paper.
+        As a figure (``self.figure``) only the molecule, its symmetry elements
+        and displacements: no selection, hover, preview, measurements, arrows,
+        hints, triad or cube."""
         try:
             result = self.molecule.analysis()
         except Exception:        # a half-edited molecule must still draw
@@ -191,8 +192,8 @@ class Canvas(QWidget):
 
     # ----------------------------------------------------------------- figure
     def _draw_measurement(self, painter):
-        """The selection's measurement (2-4 atoms) and the kept constraints: a
-        dashed chain in atom order and the value next to it."""
+        """Draws the selection's measurement (2-4 atoms) and the kept constraints:
+        a dashed chain in atom order and the value next to it."""
         shown = []
         measured = self.molecule.measurement(self.selection)
         if measured is not None:
@@ -230,15 +231,15 @@ class Canvas(QWidget):
     ARROW_REACH = 0.9                                    # Å beyond the ball
 
     def show_arrows(self, atom):
-        """Put the x, y, z arrows on ``atom`` (None removes them); dragging an
-        arrow moves the selection along that axis."""
+        """Puts the x, y, z arrows on ``atom`` (None removes them);
+        dragging an arrow moves the selection along that axis."""
         self.arrows_on = atom
         if atom is not None and atom not in self.selection:
             self.set_selection([atom])
         self.update()
 
     def _arrow_ends(self):
-        """(screen start, [screen tip per axis]) of the arrows, or None."""
+        """Returns (screen start, [screen tip per axis]) of the arrows, or None."""
         i = self.arrows_on
         if i is None or i >= len(self.molecule.atoms):
             return None
@@ -267,7 +268,7 @@ class Canvas(QWidget):
                              'xyz'[k])
 
     def arrow_at(self, x, y):
-        """The axis (0, 1, 2) whose arrow is under the screen point, or None."""
+        """Returns the axis (0, 1, 2) whose arrow is under the screen point, or None."""
         ends = self._arrow_ends()
         if ends is None:
             return None
@@ -285,8 +286,8 @@ class Canvas(QWidget):
         return None if best is None else best[1]
 
     def look_along(self, direction, steps=10):
-        """Turn the view so that ``direction`` points at the viewer (z stays up
-        unless looking along it), in a short animation."""
+        """Turns the view so that ``direction`` points at the viewer
+        (z stays up unless looking along it), in a short animation."""
         if self._turning is not None:
             self._turning.stop()
         z = pg.unit(np.asarray(direction, float))
@@ -343,7 +344,7 @@ class Canvas(QWidget):
                 + self._dotted_primitives(positions, weak, faded))
 
     def _dotted_primitives(self, positions, pairs, faded):
-        """Hydrogen bonds and ion contacts: a row of dots between the two balls."""
+        """Returns the hydrogen bonds and ion contacts: a row of dots between the two balls."""
         prims = []
         for i, j in pairs:
             vector = positions[j] - positions[i]
@@ -370,13 +371,14 @@ class Canvas(QWidget):
             painter.drawEllipse(point(c), r, r)
 
     def visible_sticks(self, positions, bonds):
-        """The sticks that show between their two balls: (indices into ``bonds``,
-        screen points (m, 3, 2) of start, middle and end, squash (m,), depth (m,)).
+        """Returns the sticks that show between their two balls:
+        (indices into ``bonds``, screen points (m, 3, 2) of start, middle and end,
+        squash (m,), depth (m,)).
 
         A stick of half width w leaves a ball of radius r at the distance
-        sqrt(r² - w²) from its centre.  Its round end there is seen as an ellipse
-        whose axes have the ratio ``squash``, |cos| of the angle between the stick
-        and the line of sight."""
+        sqrt(r² - w²) from its centre.
+        Its round end there is seen as an ellipse whose axes have the ratio ``squash``,
+        |cos| of the angle between the stick and the line of sight."""
         i, j = np.array(bonds, int).reshape(-1, 2).T
         radius = np.array([ball_radius(a.element) for a in self.molecule.atoms])
         trim = np.sqrt(np.maximum(radius ** 2 - BOND_HALF_WIDTH ** 2, 0.0))
@@ -391,9 +393,10 @@ class Canvas(QWidget):
                 depth.reshape(-1, 3)[:, 1])
 
     def _stick_primitives(self, positions, bonds, faded):
-        """Sticks between the ball surfaces: dark rim, each half in its atom's
-        colours, with round ends where it leaves the balls.  A half that belongs
-        to a translucent image is painted in its own layer."""
+        """Returns the sticks between the ball surfaces:
+        dark rim, each half in its atom's colours,
+        with round ends where it leaves the balls;
+        a half that belongs to a translucent image is painted in its own layer."""
         shown, screen, squash, depth = self.visible_sticks(positions, bonds)
         long_enough = np.linalg.norm(screen[:, 2] - screen[:, 0], axis=1) >= 1e-3   # not end-on
         shown, screen, squash, depth = (x[long_enough] for x in (shown, screen, squash, depth))
@@ -437,8 +440,9 @@ class Canvas(QWidget):
         return ball_colors(element, self.theme.paper if mixed else None)
 
     def number_color(self, element, faded):
-        """Near-black on light balls (H, F, metals), near-white on dark ones:
-        whichever contrasts with the ball's lit colour (relative luminance)."""
+        """Returns the number colour: near-black on light balls (H, F, metals),
+        near-white on dark ones: whichever contrasts with the ball's lit colour
+        (relative luminance)."""
         lit, _ = self._atom_colors(element, faded)
         rgb = np.array(lit.getRgbF()[:3])
         linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
@@ -446,7 +450,7 @@ class Canvas(QWidget):
         return QColor('#151515' if luminance > 0.18 else '#f6f1e6')
 
     def _translucent_layer(self, painter, rect, draw):
-        """Paint ``draw`` opaquely into a layer, then lay the layer down
+        """Paints ``draw`` opaquely into a layer, then lays the layer down
         translucently: overlapping parts (shading, rims) keep their look instead
         of mixing with each other."""
         if self.figure:          # vector output: no bitmap layer, overlaps mix a little
@@ -508,7 +512,7 @@ class Canvas(QWidget):
                              Qt.AlignCenter, str(i + 1))
 
     def _draw_ball(self, painter, atom, centre, r, rim_width, faded):
-        """Shaded side, lit disc to the upper left, dark rim (dashed for ghosts)."""
+        """Draws the shaded side, lit disc to the upper left, dark rim (dashed for ghosts)."""
         lit, shade = self._atom_colors(atom.element, faded)
         rim = QColor(self.theme.outline)
         if faded and self.show['images'] == 'faded':
@@ -534,8 +538,8 @@ class Canvas(QWidget):
 
     # ------------------------------------------------------ symmetry elements
     def _displacement_primitives(self, screen):
-        """Displacement mode: a flat shadow at each moved atom's reference
-        position and a red arrow to where it is now (drawn on top)."""
+        """Returns the drawing of the displacement mode: a flat shadow at each moved atom's
+        reference position and a red arrow to where it is now (drawn on top)."""
         reference = np.array([a.position for a in self.molecule.reference])
         moved = np.where(np.linalg.norm(self.molecule.displacement, axis=1) > 1e-3)[0]
         if not len(moved):
@@ -560,7 +564,8 @@ class Canvas(QWidget):
         painter.drawEllipse(point(centre), r, r)
 
     def _preview_primitives(self):
-        """Draw tool: translucent discs where the new atom and its images would go."""
+        """Returns the translucent discs of the draw tool,
+        where the new atom and its images would go."""
         if not self._preview:
             return []
         screen, depth = self.project(np.array(self._preview))
@@ -599,7 +604,7 @@ class Canvas(QWidget):
         return prims
 
     def _plane_primitives(self, centre, normal, extent, opacity=1.0, tiles=8):
-        """A square plane cut into tiles, so that it interleaves with the atoms."""
+        """Returns a square plane cut into tiles, so that it interleaves with the atoms."""
         u = pg.perpendicular(normal)
         v = np.cross(normal, u)
         steps = np.linspace(-extent, extent, tiles + 1)
@@ -634,7 +639,7 @@ class Canvas(QWidget):
         return prims
 
     def _axis_primitives(self, centre, axis, extent, segments=12):
-        """An axis in segments (to interleave with atoms), with a marker at each end:
+        """Returns an axis in segments (to interleave with atoms), with a marker at each end:
         an ellipse for C2, a polygon for Cn, labelled at the far end."""
         steps = np.linspace(-extent, extent, segments + 1)
         screen, depth = self.project(centre + steps[:, None] * axis.direction)
@@ -684,7 +689,7 @@ class Canvas(QWidget):
         painter.drawText(QPointF(at[0] + 9, at[1] - 7), 'i')
 
     def hint_lines(self):
-        """The mouse commands of the current tool, one per line."""
+        """Returns the mouse commands of the current tool, one per line."""
         locked = self.molecule.locked_group
         if self.molecule.displacing:
             text = DISPLACEMENT_HINT
@@ -693,7 +698,7 @@ class Canvas(QWidget):
         return text.split(' · ')
 
     def _draw_hint(self, painter):
-        """Bottom right, one command per line (View ▾ → Hints, ?)."""
+        """Draws the hints at the bottom right, one command per line (View ▾ → Hints, ?)."""
         if not self.show['hints']:
             return
         painter.setPen(QColor(self.theme.muted))
@@ -713,8 +718,9 @@ class Canvas(QWidget):
         self.update()
 
     def set_selection(self, indices, emit=True):
-        """Select ``indices``; atoms already selected keep their place, new ones
-        come last (a measurement moves the last-selected atom)."""
+        """Selects ``indices``;
+        atoms already selected keep their place,
+        new ones come last (a measurement moves the last-selected atom)."""
         indices = list(dict.fromkeys(int(i) for i in indices))
         kept = [i for i in self.selection if i in indices]
         self.selection = kept + [i for i in indices if i not in kept]
@@ -723,7 +729,8 @@ class Canvas(QWidget):
         self.update()
 
     def _forget_missing_atoms(self, _reanalysed):
-        """Undo and new molecules can leave indices past the end of the atom list."""
+        """Removes the indices past the end of the atom list:
+        undo and new molecules can leave them."""
         n = len(self.molecule.atoms)
         self.selection = [i for i in self.selection if i < n]
         if self.hover is not None and self.hover >= n:
@@ -732,7 +739,7 @@ class Canvas(QWidget):
             self.arrows_on = None
 
     def _follow_atoms(self, surviving):
-        """The atom list was reordered; ``surviving`` maps old indices to new ones."""
+        """Follows a reordering of the atom list: ``surviving`` maps old indices to new ones."""
         self.selection = list(surviving(self.selection))
         self.hover = None
         if self.arrows_on is not None:
@@ -749,7 +756,7 @@ class Canvas(QWidget):
         self._drag = self._start_drag(x, y, event.button(), event.modifiers())
 
     def _start_drag(self, x, y, button, modifiers):
-        """The Drag that a press at (x, y) begins."""
+        """Returns the Drag that a press at (x, y) begins."""
         if button == Qt.MiddleButton:
             return drags.Pan(self, x, y)
         if button == Qt.RightButton:
@@ -820,7 +827,7 @@ class Canvas(QWidget):
         self.update()
 
     def atoms_in_rectangle(self, corner, other):
-        """Atoms whose centres lie inside the screen rectangle."""
+        """Returns the atoms whose centres lie inside the screen rectangle."""
         if not self.molecule.atoms:
             return []
         screen, _ = self.project(self.molecule.positions)
@@ -830,9 +837,9 @@ class Canvas(QWidget):
         return [int(i) for i in np.where(inside)[0] if i not in hidden]
 
     def placement(self, start, x, y, dragged, modifiers):
-        """Where the draw tool puts an atom: at the cursor (in the plane through
-        the view centre), or bonded to atom ``start``; ctrl snaps it onto a
-        symmetry element."""
+        """Returns where the draw tool puts an atom:
+        at the cursor (in the plane through the view centre), or bonded to atom ``start``;
+        ctrl snaps it onto a symmetry element."""
         if start is None:
             position = self.unproject(x, y, 0.0)
         else:
@@ -866,8 +873,9 @@ class Canvas(QWidget):
             self.update_preview(where.x(), where.y(), event.modifiers())
 
     def _bonded_position(self, i, target):
-        """Where a new atom bonded to atom i goes: towards ``target`` (screen
-        point) if given, else in a sensible direction away from the neighbours."""
+        """Returns where a new atom bonded to atom i goes:
+        towards ``target`` (screen point) if given,
+        else in a sensible direction away from the neighbours."""
         atom = self.molecule.atoms[i]
         bond = covalent_radius(atom.element) + covalent_radius(self.brush.element)
         if target is not None:
@@ -901,7 +909,7 @@ class Canvas(QWidget):
         self.set_selection([])
 
     def delete_hovered_or_selected(self):
-        """Del: the atom under the cursor (as in Avogadro), else the selection."""
+        """Handles Del: deletes the atom under the cursor (as in Avogadro), else the selection."""
         if self.hover is not None and self.hover not in self.selection:
             self._delete([self.hover])
         elif self.selection:

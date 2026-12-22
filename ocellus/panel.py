@@ -46,7 +46,7 @@ COORDINATE_COLUMNS = {2, 3, 4}
 
 
 def number(text):
-    """A finite number typed with a decimal point or comma, else ValueError."""
+    """Returns the finite number typed with a decimal point or comma, else ValueError."""
     value = float(text.replace(',', '.'))
     if not np.isfinite(value):
         raise ValueError(f'{text!r} is not a number')
@@ -54,7 +54,7 @@ def number(text):
 
 
 def group_html(name):
-    """'C3v' -> 'C<sub>3v</sub>'."""
+    """Returns the HTML of a group name: 'C3v' -> 'C<sub>3v</sub>'."""
     match = re.match(r'^([A-Z])(.+)$', name or '')
     return f'{match.group(1)}<sub>{match.group(2)}</sub>' if match else name
 
@@ -90,7 +90,7 @@ class Panel(QWidget):
 
     # ------------------------------------------------- sections and their heights
     def _section(self, *parts):
-        """A widget with ``parts`` (widgets and layouts) from top to bottom."""
+        """Returns a widget with ``parts`` (widgets and layouts) from top to bottom."""
         section = QWidget()
         layout = QVBoxLayout(section)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -123,8 +123,9 @@ class Panel(QWidget):
                                                type=int)
 
     def _set_heights(self):
-        """The table and the Qray block as tall as the user left them (the table no
-        taller than its rows); the atom list gets the rest."""
+        """Sets the table and the Qray block as tall as the user left them
+        (the table no taller than its rows);
+        the atom list gets the rest."""
         table = self.sections.widget(0)
         full = self.table_toggle.sizeHint().height()
         if self.table_toggle.isChecked():
@@ -136,8 +137,8 @@ class Panel(QWidget):
         self.sections.setSizes([top, max(room - top - block, 0), block])
 
     def _keep_heights(self, _position, handle):
-        """Remember the height set by dragging a line (1: under the table, 2: above
-        the Qray block)."""
+        """Remembers the height set by dragging a line
+        (1: under the table, 2: above the Qray block)."""
         key, section = {1: ('table', 0), 2: ('block', 2)}[handle]
         if key == 'block' or self.table_toggle.isChecked():
             self.main_window.settings.setValue(f'{key}_height', self.sections.sizes()[section])
@@ -148,7 +149,7 @@ class Panel(QWidget):
 
     @staticmethod
     def _row(*widgets):
-        """Horizontal layout; None is a stretch."""
+        """Returns a horizontal layout; None is a stretch."""
         row = QHBoxLayout()
         for w in widgets:
             row.addStretch() if w is None else row.addWidget(w)
@@ -188,7 +189,7 @@ class Panel(QWidget):
         return card
 
     def _character_table_section(self):
-        """A collapsible character table of the description group."""
+        """Builds a collapsible character table of the description group."""
         self.table_toggle = QToolButton(objectName='section', checkable=True)
         self.table_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.table_toggle.setToolTip('Classes (hover a header for its operations), '
@@ -214,7 +215,9 @@ class Panel(QWidget):
         self._set_heights()
 
     def _fill_character_table(self, name):
-        """Rows: irreps; columns: classes in textbook order, then the functions."""
+        """Fills the character table.
+        Rows: irreps;
+        columns: classes in textbook order, then the functions."""
         self._table_group = name
         self.table_toggle.setText(f'CHARACTER TABLE  {name}')
         headers, rows = pg.character_table_rows(name)
@@ -256,7 +259,7 @@ class Panel(QWidget):
         return self.free_box
 
     def _free_mode(self):
-        """The coordinate columns show free parameters (locked build mode)."""
+        """Returns whether the coordinate columns show free parameters (locked build mode)."""
         molecule = self.molecule
         return self.free_box.isChecked() and bool(molecule.locked_group) and not molecule.displacing
 
@@ -264,7 +267,8 @@ class Panel(QWidget):
         self.tree.expandAll() if on else self.tree.collapseAll()
 
     def _atom_tree(self):
-        """One row per orbit (its unique atom, ×n), the images folded underneath."""
+        """Builds the atom tree:
+        one row per orbit (its unique atom, ×n), the images folded underneath."""
         self.tree = QTreeWidget(columnCount=len(COLUMNS))
         self.tree.setHeaderLabels(COLUMNS)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -302,7 +306,8 @@ class Panel(QWidget):
         self._updating = False
 
     def _details_html(self, result):
-        """Electronic and highest group, order, atom counts and any error."""
+        """Returns the details:
+        electronic and highest group, order, atom counts and any error."""
         molecule = self.molecule
         first = f'electronic group {group_html(result.electronic_group)}'
         if molecule.electronic_group:
@@ -319,7 +324,7 @@ class Panel(QWidget):
         return '<br>'.join(lines)
 
     def _show_lock(self):
-        """The badge in the group card: locked, displaced or neither."""
+        """Sets the badge in the group card: locked, displaced or neither."""
         molecule, theme = self.molecule, self.main_window.theme
         self.lock_icon.clear()
         if molecule.displacing:
@@ -332,7 +337,7 @@ class Panel(QWidget):
             self.lock_badge.setText('')
 
     def _fill_group_box(self, result):
-        """The group menu: the subgroups that fit (describe in), then in build
+        """Fills the group menu: the subgroups that fit (describe in), then in build
         mode every group by family, as fly-outs (force)."""
         menu, molecule = self.group_menu, self.molecule
         for family_menu in menu.findChildren(QMenu):
@@ -372,8 +377,9 @@ class Panel(QWidget):
         return action
 
     def _orbits(self, result):
-        """[(unique atom, images)] in atom order.  In displacement mode the
-        orbits are the reference's, so that each has one irrep drop-down."""
+        """Returns [(unique atom, images)] in atom order.
+        In displacement mode the orbits are the reference's,
+        so that each has one irrep drop-down."""
         if self.molecule.displacing:
             reference = self.molecule.reference_analysis()
             orbit, unique = reference.orbit, reference.unique
@@ -406,7 +412,8 @@ class Panel(QWidget):
         self.show_selection(self.main_window.canvas.selection)
 
     def _atom_row(self, parent, i, result, count=None):
-        """The row of atom i; ``count``: its orbit's size if it is the unique atom."""
+        """Builds the row of atom i;
+        ``count``: its orbit's size if it is the unique atom."""
         unique = count is not None
         number = f'{i + 1}  ×{count}' if unique and count > 1 else f'{i + 1}'
         texts, names = self._coordinate_cells(i, unique)
@@ -434,7 +441,7 @@ class Panel(QWidget):
         return item
 
     def _coordinate_cells(self, i, unique):
-        """(texts, free parameter names) of atom i's three coordinate columns."""
+        """Returns (texts, free parameter names) of atom i's three coordinate columns."""
         def text(value):
             return f'{value if abs(value) >= 5e-6 else 0.0:.5f}'
 
@@ -448,8 +455,9 @@ class Panel(QWidget):
                 [name for name, _, _ in params] + [None] * padding)
 
     def _irrep_boxes(self):
-        """Displacement mode: on each orbit's row a drop-down of the irreps its
-        displacements contain; the images show the choice."""
+        """Sets up the displacement mode: on each orbit's row a drop-down of the irreps its
+        displacements contain;
+        the images show the choice."""
         molecule = self.molecule
         reference = molecule.reference_analysis()
         column = len(COLUMNS) - 1
@@ -477,9 +485,9 @@ class Panel(QWidget):
     SITE_COLUMN = 5
 
     def _site_buttons(self, result):
-        """Locked build mode: on each orbit's row a menu of the sites the orbit
-        can take (centre, an axis, a plane, general) with their Γ; choosing one
-        moves the unique atom there, and images appear or merge."""
+        """Sets up the locked build mode: on each orbit's row a menu of the sites
+        the orbit can take (centre, an axis, a plane, general) with their Γ;
+        choosing one moves the unique atom there, and images appear or merge."""
         for i, item in self._items.items():
             if item.parent() is not None:
                 continue
@@ -512,7 +520,7 @@ class Panel(QWidget):
 
     # -------------------------------------------------------------- Qray block
     def _fill_qray_block(self):
-        """The block of the current geometry; text being edited is kept."""
+        """Fills the block with the current geometry; text being edited is kept."""
         block = self.qray_block
         block.setReadOnly(self.molecule.displacing)     # applying would leave the mode
         if block.hasFocus() and block.document().isModified():
@@ -523,7 +531,9 @@ class Panel(QWidget):
         block.document().setModified(False)
 
     def eventFilter(self, watched, event):
-        """Enter in the Qray block applies it; Shift+Enter is a new line."""
+        """Handles the keys of the Qray block:
+        Enter applies it;
+        Shift+Enter is a new line."""
         if (watched is self.qray_block and event.type() == QEvent.KeyPress
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter)
                 and not event.modifiers() & Qt.ShiftModifier
@@ -533,8 +543,10 @@ class Panel(QWidget):
         return super().eventFilter(watched, event)
 
     def apply_qray_block(self):
-        """Read the edited block: with a group line the atoms are the
-        unique ones (locked); without, all atoms.  Errors keep the text."""
+        """Applies the edited block: with a group line the atoms are the
+        unique ones (locked);
+        without, all atoms.
+        Errors keep the text."""
         try:
             geo = read_qray(self.qray_block.toPlainText())
         except ValueError as ex:
@@ -552,8 +564,9 @@ class Panel(QWidget):
     MEASURE_SYMBOLS = {'distance': 'r', 'angle': '∠', 'dihedral': 'τ'}
 
     def _measure_row(self):
-        """Select 2, 3 or 4 atoms: their distance, angle or dihedral; typing a
-        value moves the last-selected atom (locked: with its images)."""
+        """Builds the measurement row: for 2, 3 or 4 selected atoms,
+        their distance, angle or dihedral;
+        typing a value moves the last-selected atom (locked: with its images)."""
         self.measure_row = QWidget()
         self.measure_name = QLabel('', objectName='sub')
         self.measure_value = QLineEdit(maximumWidth=110, alignment=Qt.AlignRight)
@@ -598,7 +611,7 @@ class Panel(QWidget):
         self._apply_value(self.main_window.canvas.selection, self.measure_value)
 
     def _apply_value(self, atoms, field):
-        """Set the measurement of ``atoms`` to the value typed in ``field``."""
+        """Sets the measurement of ``atoms`` to the value typed in ``field``."""
         try:
             value = number(field.text())
         except ValueError:
@@ -609,8 +622,8 @@ class Panel(QWidget):
         self.update_constraints()
 
     def _constraint_list(self):
-        """Kept measurements: shown with their current values; Enter on one
-        sets that one only."""
+        """Builds the list of kept measurements: shown with their current values;
+        Enter on one sets that one only."""
         self.constraint_box = QWidget()
         box = QVBoxLayout(self.constraint_box)
         box.setContentsMargins(0, 0, 0, 0)
@@ -674,7 +687,7 @@ class Panel(QWidget):
             self.update_measurement()
 
     def _edit(self, item, column):
-        """Double click: only the label and the coordinates are editable."""
+        """Handles a double click: only the label and the coordinates are editable."""
         if column in COORDINATE_COLUMNS and self._free_mode() and not item.data(column, PARAMETER):
             return                       # fixed by symmetry
         if column in EDITABLE_COLUMNS:

@@ -12,8 +12,8 @@ MARGIN = 12             # px around the drawing
 
 
 def figure_picture(canvas):
-    """The view as a figure, recorded as vector commands, and the rectangle
-    it covers (with a margin)."""
+    """Records the view as a figure, as vector commands, and returns it with the
+    rectangle it covers (with a margin)."""
     picture = QPicture()
     painter = QPainter(picture)
     painter.setRenderHint(QPainter.Antialiasing)
@@ -42,10 +42,11 @@ def figure_picture(canvas):
 
 
 def save_figure(canvas, path):
-    """Write the view as a figure, cropped to the drawing; the extension
-    picks the format: SVG or PDF (vector; no background, PDF: the white
-    page), PNG (transparent) or JPG (white), rendered at RASTER_SCALE
-    times the screen size."""
+    """Writes the view as a figure, cropped to the drawing;
+    the extension picks the format:
+    SVG or PDF (vector; no background, PDF: the white page),
+    PNG (transparent) or JPG (white),
+    rendered at RASTER_SCALE times the screen size."""
     path = str(path)
     picture, rect = figure_picture(canvas)
     suffix = path.lower().rsplit('.', 1)[-1]

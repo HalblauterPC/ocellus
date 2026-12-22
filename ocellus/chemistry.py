@@ -2,8 +2,8 @@
 hydrogen bonds, bond orders from the free valences, ideal lengths and angles.
 
 Not a force field: only rules of thumb that make a sketch look like a
-molecule, applied under the symmetry of the sketch. 
-Equivalent atoms get the same targets, so the symmetry averages 
+molecule, applied under the symmetry of the sketch.
+Equivalent atoms get the same targets, so the symmetry averages
 what the rules break, e.g. benzene's alternating valence order becomes six equal bonds.
 """
 
@@ -32,9 +32,10 @@ WEIGHTS = {'bond': 1.0, 'angle': 0.3, 'planar': 0.1, 'contact': 1.0,
 
 
 def capacity(element):
-    """Most bonds an atom takes: main group up to 4 valence electrons:
-    the valence; period 2 beyond: 8 - valence (octet); 
-    heavier p block: the valence (expanded octets); 
+    """Returns the most bonds an atom takes:
+    main group up to 4 valence electrons: the valence;
+    period 2 beyond: 8 - valence (octet);
+    heavier p block: the valence (expanded octets);
     metals and the rest: 12."""
     valence = valence_electrons(element)
     if valence is None:
@@ -46,21 +47,22 @@ def capacity(element):
 
 
 def is_metal(element):
-    """No main-group valence: bonds to it (dative, hapto) 
-    leave the partner's valence, bond orders and ideal angles, alone."""
+    """Returns whether the element has no main-group valence:
+    bonds to it (dative, hapto) leave the partner's valence, bond orders and ideal angles alone."""
     return valence_electrons(element) is None
 
 
 def has_open_site(element):
-    """Takes one bond beyond its valence, 
-    by a lone pair (H3O+, R-NH3+) or an empty orbital (BH4-).  
+    """Returns whether the element takes one bond beyond its valence,
+    by a lone pair (H3O+, R-NH3+) or an empty orbital (BH4-).
     Not H, the alkali metals or carbon and its group."""
     valence = valence_electrons(element)
     return valence is not None and valence >= 3 and valence != 4
 
 
 def is_ion_like(element):
-    """Metals, and the alkali and alkaline earth elements."""
+    """Returns whether the element is ion-like:
+    metals, and the alkali and alkaline earth elements."""
     return is_metal(element) or (element not in ('H', 'He') and valence_electrons(element) <= 2)
 
 
@@ -73,11 +75,11 @@ def _ratios(elements, positions):
 
 
 def bonds(elements, positions, join_lone=False):
-    """Bonded pairs (i, j), i < j, up to BOND_RATIO times the radii: 
+    """Returns the bonded pairs (i, j), i < j, up to BOND_RATIO times the radii:
     the shortest first, while both atoms have room (``capacity``;
     pairs of two one-bond atoms last), then those that use an open site.
     Pairs tied within TIE go in together, so equivalent bonds are never split.
-    A proton midway between two atoms is bonded to both.  
+    A proton midway between two atoms is bonded to both.
     With ``join_lone`` an atom still without a bond is joined to the nearest atom
     with room left, however far."""
     n = len(elements)
@@ -94,7 +96,8 @@ def bonds(elements, positions, join_lone=False):
         return room[i] > 0 and room[j] > 0
 
     def fits_open_site(i, j):
-        """One atom has room, the other an open site (or a lone pair for a metal)."""
+        """Returns whether one atom has room and the other an open site
+        (or a lone pair for a metal)."""
         for a, b in ((i, j), (j, i)):
             if room[a] > 0 and room[b] <= 0:
                 if is_metal(elements[a]):
@@ -133,7 +136,7 @@ def bonds(elements, positions, join_lone=False):
 
 
 def _ties(near):
-    """Runs of pairs with the same key within TIE, from sorted [(key, i, j)]."""
+    """Yields the runs of pairs with the same key within TIE, from sorted [(key, i, j)]."""
     k = 0
     while k < len(near):
         (kind, ratio), run = near[k][0], []
@@ -149,12 +152,13 @@ def has_lone_pair(element):
 
 
 def weak_bonds(elements, positions, pairs):
-    """Pairs (i, j), i < j, held together by less than a covalent bond, given the
-    bonds ``pairs``:
+    """Returns the pairs (i, j), i < j, held together by less than a covalent bond,
+    given the bonds ``pairs``:
 
     - hydrogen bonds D-H...A from N, O or F to an atom with a lone pair to spare,
       closer than H_BOND_RATIO times the van der Waals radii and with an angle
-      at H above H_BOND_ANGLE; also both halves of a shared proton (in ``pairs``)
+      at H above H_BOND_ANGLE;
+      also both halves of a shared proton (in ``pairs``)
     - a metal ion next to a lone pair, as close as a bond but beyond the valences"""
     n = len(elements)
     if n < 2:
@@ -179,9 +183,9 @@ def weak_bonds(elements, positions, pairs):
 
 
 def hydrogen_bonds(elements, x, neighbours, max_ratio, min_angle):
-    """Pairs (h, a) of D-H...A with D = N, O or F and an acceptor A that has a
-    lone pair to spare, with H...A below ``max_ratio`` times the van der Waals
-    radii and D-H...A above ``min_angle`` (degrees)."""
+    """Returns the pairs (h, a) of D-H...A with D = N, O or F and an acceptor A
+    that has a lone pair to spare, with H...A below ``max_ratio`` times the van der Waals radii
+    and D-H...A above ``min_angle`` (degrees)."""
     acceptors = [a for a, e in enumerate(elements) if e in VDW_RADIUS and e != 'H'
                  and len(neighbours[a]) <= capacity(e)]
     found = []
@@ -201,10 +205,11 @@ def hydrogen_bonds(elements, x, neighbours, max_ratio, min_angle):
 
 
 def _partners_to_relax(elements, x, neighbours):
-    """The hydrogen bonds Relax makes, found from further away than those drawn,
-    the shortest first: one per hydrogen, one between the same two heavy atoms
-    and one per lone pair of the acceptor (all that tie), and none that closes a
-    ring of five or fewer atoms."""
+    """Returns the hydrogen bonds Relax makes, found from further away than those drawn,
+    the shortest first:
+    one per hydrogen, one between the same two heavy atoms
+    and one per lone pair of the acceptor (all that tie),
+    and none that closes a ring of five or fewer atoms."""
     near = []
     for h, a in hydrogen_bonds(elements, x, neighbours, RELAX_H_BOND_RATIO, RELAX_H_BOND_ANGLE):
         d, = neighbours[h]
@@ -225,8 +230,8 @@ def _partners_to_relax(elements, x, neighbours):
 
 
 def _use(room, elements, i, j):
-    """A bond i-j uses room on both; a main-group atom's room is not used by a
-    bond to a metal."""
+    """Uses up the room of a bond i-j on both atoms;
+    a main-group atom's room is not used by a bond to a metal."""
     metal_i, metal_j = is_metal(elements[i]), is_metal(elements[j])
     if metal_i or not metal_j:
         room[i] -= 1
@@ -235,8 +240,8 @@ def _use(room, elements, i, j):
 
 
 def bond_orders(elements, pairs):
-    """Bond order per pair: 1, raised while both atoms have free valence
-    (capacity minus bonds), atoms with the fewest options first.  
+    """Returns the bond order per pair: 1, raised while both atoms have free valence
+    (capacity minus bonds), atoms with the fewest options first.
     The bonds of a hydrogen between two atoms (H5O2+, B2H6) are halves."""
     free = [0 if is_metal(e) else capacity(e) for e in elements]
     main = [(i, j) for i, j in pairs if not (is_metal(elements[i]) or is_metal(elements[j]))]
@@ -263,7 +268,7 @@ def bond_orders(elements, pairs):
 
 
 def bond_length(a, b, order=1):
-    """Sum of the covalent radii, shortened by Pauling's rule for multiple bonds."""
+    """Returns the sum of the covalent radii, shortened by Pauling's rule for multiple bonds."""
     return covalent_radius(a) + covalent_radius(b) - PAULING * np.log10(order)
 
 
@@ -274,12 +279,12 @@ def _angle_target(atoms, degrees, weight):
 
 
 def relax_targets(elements, positions, ghosts=()):
-    """Targets for Relax: bond lengths, ideal angles at main-group atoms,
-    planarity across double bonds between trigonal atoms; 
-    hydrogen bonds, straight at H and on a lone pair of the acceptor; 
+    """Returns (targets, contacts, hydrogen bonds) for Relax.
+    Targets: bond lengths, ideal angles at main-group atoms,
+    planarity across double bonds between trigonal atoms;
+    hydrogen bonds, straight at H and on a lone pair of the acceptor;
     and contacts between atoms that are not bonded (nor by a weak bond)
-    and share no neighbour.
-    Returns (targets, contacts, hydrogen bonds)."""
+    and share no neighbour."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
     sub = bonds([elements[i] for i in real], x[real], join_lone=True)

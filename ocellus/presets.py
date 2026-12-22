@@ -8,7 +8,7 @@ from .elements import Atom
 
 
 def _c3():
-    """The rotations of C3 about z."""
+    """Returns the rotations of C3 about z."""
     return pg.powers(pg.proper_rotation(pg.Z_AXIS, 3))
 
 
@@ -29,7 +29,7 @@ def methane():
 
 
 def ch3d():
-    """C3v; Td for the electrons (to 4e-5 Å)."""
+    """Returns CH3D: C3v; Td for the electrons (to 4e-5 Å)."""
     return [Atom('C'), Atom('H', 2, [0, 0, 1.09])] + [
         Atom('H', None, r @ [1.0277, 0, -0.3633]) for r in _c3()]
 
@@ -57,7 +57,7 @@ def sf6():
 
 
 def ferrocene():
-    """Staggered ferrocene (D5d)."""
+    """Returns staggered ferrocene (D5d)."""
     def ring(element, radius, z, phase):
         return [Atom(element, None, [radius * cos(2 * pi * k / 5 + phase),
                                      radius * sin(2 * pi * k / 5 + phase), z]) for k in range(5)]
@@ -70,7 +70,8 @@ def co2():
 
 
 def water_dimer():
-    """Cs, typical distances: O-O 2.91 Å, nearly linear hydrogen bond."""
+    """Returns a water dimer (Cs), typical distances:
+    O-O 2.91 Å, nearly linear hydrogen bond."""
     r, half = 0.96, 0.5 * 104.5 * pi / 180
     tilt = 55 * pi / 180           # of the acceptor's bisector from the O-O line
     x, y, z = r * cos(half) * sin(tilt), r * sin(half), 2.91 + r * cos(half) * cos(tilt)
@@ -82,7 +83,8 @@ def water_dimer():
 
 
 def zundel():
-    """H5O2+ (C2 about z), typical distances: the proton midway, O-O 2.39 Å."""
+    """Returns the H5O2+ ion (C2 about z), typical distances:
+    the proton midway, O-O 2.39 Å."""
     r, half, lean = 0.97, 54.5 * pi / 180, 50 * pi / 180    # O-H, half of H-O-H, tilt off x
     side = np.array([0, sqrt(0.5), sqrt(0.5)])
     bisector = cos(lean) * pg.X_AXIS + sin(lean) * side

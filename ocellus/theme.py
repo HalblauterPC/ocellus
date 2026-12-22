@@ -55,13 +55,13 @@ THEMES = {t.name: t for t in (LIGHT, DARK)}
 
 
 def system_theme():
-    """DARK if the desktop prefers a dark colour scheme."""
+    """Returns DARK if the desktop prefers a dark colour scheme."""
     scheme = QGuiApplication.styleHints().colorScheme()
     return DARK if scheme == Qt.ColorScheme.Dark else LIGHT
 
 
 def palette(theme):
-    """Qt palette, so that widgets without a style rule follow the theme too
+    """Returns the Qt palette, so that widgets without a style rule follow the theme too
     (otherwise a dark desktop theme gives light text on light paper)."""
     p = QPalette()
     roles = {
@@ -81,8 +81,8 @@ def palette(theme):
 
 
 def _icons(t):
-    """Chevrons and a check mark in the theme's colours, as small SVG files
-    (Qt style sheets take images only from files)."""
+    """Returns the paths of chevrons and a check mark in the theme's colours,
+    as small SVG files (Qt style sheets take images only from files)."""
     folder = Path(tempfile.gettempdir()) / 'ocellus-icons'
     folder.mkdir(exist_ok=True)
     shapes = {
@@ -103,7 +103,8 @@ def _icons(t):
 
 
 def thin_line(color):
-    """A background that shows as a line in the middle of a wide, easily grabbed handle."""
+    """Returns a background that shows as a line in the middle of a wide,
+    easily grabbed handle."""
     stops = ((0, 'transparent'), (0.4, 'transparent'), (0.41, color), (0.59, color),
              (0.6, 'transparent'), (1, 'transparent'))
     return ('qlineargradient(x1:0, y1:0, x2:0, y2:1, '
@@ -111,8 +112,10 @@ def thin_line(color):
 
 
 def stylesheet(t, scale=1.0):
-    """Flat: areas differ by shade and 1-px lines; one corner radius; hover
-    pills.  ``scale`` multiplies every font size (Ctrl +/-)."""
+    """Returns the style sheet, flat: areas differ by shade and 1-px lines;
+    one corner radius;
+    hover pills.
+    ``scale`` multiplies every font size (Ctrl +/-)."""
     def px(size):
         return f'{round(size * scale)}px'
     icon = _icons(t)
@@ -205,7 +208,7 @@ QToolButton#section:hover {{ color: {t.ink}; }}
 
 
 def lock_pixmap(color, size=16, ratio=2.0):
-    """A padlock in one colour: an arc over a rounded body with a keyhole."""
+    """Returns a padlock in one colour: an arc over a rounded body with a keyhole."""
     pixmap = QPixmap(round(size * ratio), round(size * ratio))
     pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.transparent)

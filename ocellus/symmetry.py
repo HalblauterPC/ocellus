@@ -1,7 +1,8 @@
 """Symmetry of a set of atoms: detection, atom permutations, orbits, expansion.
 
-Positions are rows of an (n, 3) array, relative to the symmetry centre (the
-centroid, which every operation fixes).  Atoms are told apart by their labels:
+Positions are rows of an (n, 3) array, relative to the symmetry centre
+(the centroid, which every operation fixes).
+Atoms are told apart by their labels:
 Atom.electronic_label for the electronic group, Atom.label (with the isotope)
 for the description group.
 """
@@ -22,13 +23,13 @@ NEAR_MISS = 0.5     # Å: two distinct nuclei this close are an input error
 
 
 def label_ids(labels):
-    """Small integers per distinct label, in order of first appearance."""
+    """Returns small integers per distinct label, in order of first appearance."""
     ids = {}
     return np.array([ids.setdefault(lab, len(ids)) for lab in labels])
 
 
 class AtomMatcher:
-    """Finds the atom permutation an operation induces, if it is a symmetry."""
+    """An atom matcher: the atom permutation an operation induces, if it is a symmetry."""
 
     def __init__(self, positions, labels, tol):
         self.positions = np.asarray(positions, float)
@@ -40,7 +41,8 @@ class AtomMatcher:
         self.probe = np.where(ids == np.argmin(counts))[0][:4]
 
     def nearest(self, rows, matrix):
-        """For the given atoms: index of the nearest equal atom after ``matrix``, and distance."""
+        """Returns, for the given atoms, the index of the nearest equal atom after ``matrix``,
+        and the distance."""
         moved = self.positions[rows] @ matrix.T
         dist = np.linalg.norm(moved[:, None] - self.positions[None], axis=2)
         dist = np.where(self.same_label[rows], dist, np.inf)
@@ -48,12 +50,12 @@ class AtomMatcher:
         return nearest, dist[np.arange(len(nearest)), nearest]
 
     def permutation(self, matrix, tol=None):
-        """perm[i] = image of atom i, or None if ``matrix`` is no symmetry."""
+        """Returns perm[i] = image of atom i, or None if ``matrix`` is no symmetry."""
         nearest, dist = self.nearest(slice(None), matrix)
         return nearest if dist.max() <= (self.tol if tol is None else tol) else None
 
     def probe_distances(self, matrices):
-        """Per matrix, how far it takes the worst probe atom from an equal one."""
+        """Returns, per matrix, how far it takes the worst probe atom from an equal one."""
         moved = self.positions[self.probe] @ np.swapaxes(matrices, 1, 2)
         worst = np.zeros(len(matrices))
         for k in range(len(self.probe)):
@@ -78,11 +80,12 @@ def is_linear(positions, tol):
 
 
 def _candidate_operations(positions, same_label, tol):
-    """Orthogonal matrices that may be symmetries of centred, non-linear positions.
+    """Returns the orthogonal matrices that may be symmetries of centred, non-linear positions.
 
-    An operation keeps every atom's label and distance from the centre, and it
-    is fixed, up to a reflection, by the images of two atoms.  So two atoms with
-    few possible images give all operations, without a search over directions."""
+    An operation keeps every atom's label and distance from the centre,
+    and it is fixed, up to a reflection, by the images of two atoms.
+    So two atoms with few possible images give all operations,
+    without a search over directions."""
     radius = np.linalg.norm(positions, axis=1)
     images = same_label & (np.abs(radius[:, None] - radius) <= tol)     # row i: where i can go
     count = images.sum(1)
@@ -103,7 +106,8 @@ def _candidate_operations(positions, same_label, tol):
 
 
 def _triangle_frames(p, q):
-    """For each pair of rows: axes (as rows) along p, in the plane of p and q, and normal to it."""
+    """Returns, for each pair of rows, the axes (as rows) along p,
+    in the plane of p and q, and normal to it."""
     x = p / np.linalg.norm(p, axis=1)[:, None]
     z = np.cross(p, q)
     z /= np.linalg.norm(z, axis=1)[:, None]
@@ -111,7 +115,7 @@ def _triangle_frames(p, q):
 
 
 def detect_operations(positions, labels, tol=0.1):
-    """Symmetry operations of centred, non-linear positions (a closed group)."""
+    """Returns the symmetry operations of centred, non-linear positions (a closed group)."""
     positions = np.asarray(positions, float)
     matcher = AtomMatcher(positions, labels, tol)
     candidates = _candidate_operations(positions, matcher.same_label, tol)
@@ -142,8 +146,9 @@ def detect_operations(positions, labels, tol=0.1):
 
 
 def _signed_permutation(perm, proper):
-    """An operation as one integer array: the atom permutation followed by two
-    entries that an improper operation swaps.  The product g h is g[h]."""
+    """Returns an operation as one integer array:
+    the atom permutation followed by two entries that an improper operation swaps.
+    The product g h is g[h]."""
     n = len(perm)
     return np.append(perm, [n, n + 1] if proper else [n + 1, n])
 
@@ -158,8 +163,8 @@ def _element_order(element):
 
 
 def _close_elements(elements, limit=240):
-    """Close signed permutations under composition: exact, no drift.  Returns
-    them as rows, the identity first, or None above ``limit``."""
+    """Closes signed permutations under composition: exact, no drift.
+    Returns them as rows, the identity first, or None above ``limit``."""
     generators = np.array(elements)
     frontier = [np.arange(generators.shape[1])]
     group = {frontier[0].tobytes(): frontier[0]}
@@ -177,8 +182,8 @@ def _close_elements(elements, limit=240):
 
 
 def _procrustes(x, y, proper):
-    """The orthogonal matrix R (det +1 if ``proper``, else -1) that maps the rows
-    of x closest onto those of y (least squares)."""
+    """Returns the orthogonal matrix R (det +1 if ``proper``, else -1)
+    that maps the rows of x closest onto those of y (least squares)."""
     u, _, vt = np.linalg.svd(y.T @ x)
     if (np.linalg.det(u @ vt) > 0) != proper:
         u[:, -1] *= -1                  # the smallest singular value's direction
@@ -186,10 +191,11 @@ def _procrustes(x, y, proper):
 
 
 def exact_group(positions, elements, tol, sweeps=4):
-    """Exact operations of noisy, centred, non-linear positions from signed
+    """Returns the exact operations of noisy, centred, non-linear positions from signed
     permutations, or None if their group is too large or an operation misses an
-    atom by more than ``tol``.  Each gets the orthogonal matrix that fits it
-    best on the symmetrized positions, exactly symmetric after a few sweeps."""
+    atom by more than ``tol``.
+    Each gets the orthogonal matrix that fits it best on the symmetrized positions,
+    exactly symmetric after a few sweeps."""
     if not len(elements):
         return np.eye(3)[None]
     closed = _close_elements(elements)
@@ -209,10 +215,11 @@ def exact_group(positions, elements, tol, sweeps=4):
 
 
 def detect_group(positions, labels, tol):
-    """(name, operations) of centred positions.
+    """Returns (name, operations) of centred positions.
 
-    Linear molecules are named D∞h or C∞v; their operations are those of the
-    largest abelian subgroup (D2h or C2v) with z along the molecular axis.
+    Linear molecules are named D∞h or C∞v;
+    their operations are those of the largest abelian subgroup (D2h or C2v)
+    with z along the molecular axis.
     """
     positions = np.asarray(positions, float)
     if not is_linear(positions, tol):
@@ -229,9 +236,9 @@ def detect_group(positions, labels, tol):
 
 
 def linear_frames(positions):
-    """Standard frames that cover the finite subgroups of a lone atom (any frame)
-    or a linear molecule: the axis along z (Cn, Cnv, Dnh, ...) and along x 
-    (a C2 perpendicular to it, a plane containing it)."""
+    """Returns the standard frames that cover the finite subgroups of a lone atom (any frame)
+    or a linear molecule: the axis along z (Cn, Cnv, Dnh, ...)
+    and along x (a C2 perpendicular to it, a plane containing it)."""
     if len(positions) < 2:
         return [np.eye(3)]
     axis = pg.sign_normalized(np.linalg.svd(positions)[2][0])
@@ -241,9 +248,8 @@ def linear_frames(positions):
 
 
 def fit_group(positions, labels, name, tol):
-    """Fit group ``name`` exactly to centred positions that have it within
-    ``tol``.  Returns (operations, perms) of the frame that moves the atoms
-    least, or None."""
+    """Fits group ``name`` exactly to centred positions that have it within ``tol``.
+    Returns (operations, perms) of the frame that moves the atoms least, or None."""
     positions = np.asarray(positions, float)
     if is_linear(positions, tol):
         frames = linear_frames(positions)
@@ -262,14 +268,14 @@ def fit_group(positions, labels, name, tol):
 
 
 def permutations(positions, labels, operations, tol):
-    """One atom permutation per operation, or None if any is no symmetry."""
+    """Returns one atom permutation per operation, or None if any is no symmetry."""
     matcher = AtomMatcher(positions, labels, tol)
     perms = [matcher.permutation(g) for g in operations]
     return None if any(p is None for p in perms) else np.array(perms)
 
 
 def orbits(perms):
-    """Orbit number of each atom, numbered by the first atom of each orbit."""
+    """Returns the orbit number of each atom, numbered by the first atom of each orbit."""
     n = perms.shape[1]
     orbit = -np.ones(n, int)
     count = 0
@@ -281,27 +287,27 @@ def orbits(perms):
 
 
 def symmetrize(positions, perms, operations):
-    """Group average: the nearest exactly symmetric positions."""
+    """Returns the group average: the nearest exactly symmetric positions."""
     positions = np.asarray(positions, float)
     return np.mean(positions[perms] @ operations, axis=0)   # row form of gᵀ x_p(i)
 
 
 def stabiliser(operations, x, tol=1e-6):
-    """The operations that leave the point x where it is, within ``tol``."""
+    """Returns the operations that leave the point x where it is, within ``tol``."""
     operations = np.asarray(operations)
     return operations[np.linalg.norm(operations @ x - x, axis=1) < tol]
 
 
 def fixed_projector(operations):
-    """Projector onto the points that every operation of a group leaves fixed:
+    """Returns the projector onto the points that every operation of a group leaves fixed:
     a plane, an axis, the centre, or all space for the identity alone."""
     return np.mean(operations, axis=0)
 
 
 def project_to_site(position, operations, snap):
-    """Snap a point near symmetry elements onto them: while an operation moves
-    it by less than ``snap`` (its image is that close), project it onto the
-    nearest such element, keeping the ones it already sits on."""
+    """Snaps a point near symmetry elements onto them:
+    while an operation moves it by less than ``snap`` (its image is that close),
+    projects it onto the nearest such element, keeping the ones it already sits on."""
     position = np.asarray(position, float)
     chosen, x = [np.eye(3)], position
     while True:
@@ -314,10 +320,11 @@ def project_to_site(position, operations, snap):
 
 
 def expand(unique, operations, merge=MERGE_TOL):
-    """Generate all atoms from the unique ones.
+    """Generates all atoms from the unique ones.
 
-    unique: [(key, position)].  An atom within ``merge`` of a symmetry element
-    is projected onto it first, so its coinciding images become one atom.
+    unique: [(key, position)].
+    An atom within ``merge`` of a symmetry element is projected onto it first,
+    so its coinciding images become one atom.
     Returns [(key, position, unique_index, operation_index)] in orbit order.
     """
     out = []
@@ -333,7 +340,7 @@ def expand(unique, operations, merge=MERGE_TOL):
 
 
 def close_pairs(positions, limit=NEAR_MISS):
-    """Index pairs (i, j, distance) of atoms closer than ``limit``."""
+    """Returns the index pairs (i, j, distance) of atoms closer than ``limit``."""
     x = np.asarray(positions, float).reshape(-1, 3)
     dist = np.linalg.norm(x[:, None] - x[None], axis=2)
     i, j = np.where(np.triu(dist < limit, 1))
@@ -357,8 +364,8 @@ SITE_SPACING = 0.55     # Å, are this far apart (beyond the 0.5 Å merge distan
 
 
 def _directions(free):
-    """Unit directions spanning the rows of ``free`` (1, 2 or 3 orthonormal
-    vectors): both signs, 72 angles in a plane, 200 points on a sphere."""
+    """Returns the unit directions spanning the rows of ``free`` (1, 2 or 3 orthonormal vectors):
+    both signs, 72 angles in a plane, 200 points on a sphere."""
     if len(free) == 1:
         return [free[0], -free[0]]
     if len(free) == 2:
@@ -371,20 +378,22 @@ def _directions(free):
 
 
 def _spacing(x, operations):
-    """Smallest distance between distinct images of x."""
+    """Returns the smallest distance between distinct images of x."""
     d = np.linalg.norm(np.asarray(operations) @ x - x, axis=1)
     return d[d > 1e-6].min(initial=np.inf)
 
 
 def free_parameters(name, position, tol=1e-6):
-    """The coordinates an atom at ``position`` (standard frame of group
-    ``name``) can change without leaving its site: [(name, unit vector)], an
-    orthonormal basis of the space its site group fixes; a coordinate's value
-    is vector · position.  Names:
+    """Returns the coordinates an atom at ``position`` (standard frame of group ``name``)
+    can change without leaving its site: [(name, unit vector)],
+    an orthonormal basis of the space its site group fixes;
+    a coordinate's value is vector · position.
+    Names:
 
     - x, y, z where the site allows it (the z axis: z; the xz plane: x and z)
     - r along any other axis, and in a plane with one Cartesian axis the distance
-      from that axis; r points towards the atom (r ≥ 0)
+      from that axis;
+       r points towards the atom (r ≥ 0)
     - a, b in any other plane"""
     x = np.asarray(position, float)
     fixed = fixed_projector(stabiliser(pg.standard_operations(name), x, tol))
@@ -422,7 +431,7 @@ def free_parameters(name, position, tol=1e-6):
 
 @cache
 def _element_classes(name):
-    """The symmetry elements of group ``name``, equivalent ones together:
+    """Returns the symmetry elements of group ``name``, equivalent ones together:
     [(kind, [projector onto each element])], with the centre and all space."""
     ops = pg.standard_operations(name)
     headers = {int(i): header.lstrip('0123456789')
@@ -448,9 +457,10 @@ def _element_classes(name):
 
 
 def _step_off(y, projector, operations, outwards):
-    """A point near y inside the element of ``projector`` but on no smaller one:
-    the shortest of SITE_STEPS whose images are SITE_SPACING apart, in the
-    direction of the widest spacing, then ``outwards``.  None if there is none."""
+    """Returns a point near y inside the element of ``projector`` but on no smaller one:
+    the shortest of SITE_STEPS whose images are SITE_SPACING apart,
+    in the direction of the widest spacing, then ``outwards``.
+    Returns None if there is none."""
     dimension = round(np.trace(projector))
     if dimension == 3:
         free = np.eye(3)
@@ -474,9 +484,10 @@ def _step_off(y, projector, operations, outwards):
 
 
 def site_choices(name, position):
-    """Every kind of site of group ``name`` (standard frame) for an atom at
-    ``position``, the most symmetric first.  Each choice moves the atom as
-    little as possible: onto the nearest such element, or off a smaller one."""
+    """Returns every kind of site of group ``name`` (standard frame) for an atom at
+    ``position``, the most symmetric first.
+    Each choice moves the atom as little as possible:
+    onto the nearest such element, or off a smaller one."""
     ops = pg.standard_operations(name)
     x = np.asarray(position, float)
     here = fixed_projector(stabiliser(ops, x))

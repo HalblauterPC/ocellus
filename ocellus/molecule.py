@@ -27,15 +27,18 @@ class Molecule:
 
     Build mode, locked: ``unique_atoms`` is the truth, in the standard frame of
     ``locked_group`` with the symmetry centre at the origin, and ``atoms`` is
-    its expansion.  Editing one atom edits its whole orbit; an atom that
-    leaves its symmetry element gets more images.
+    its expansion.
+    Editing one atom edits its whole orbit;
+     an atom that leaves its symmetry
+    element gets more images.
 
     Displacement mode (``reference`` set): the reference geometry is fixed and
-    ``atoms`` is the reference plus a displacement; no atom is created or
-    deleted.  With ``irrep_lock`` an atom moves with its whole orbit, inside the
-    irrep chosen for the orbit (``irrep_choice``); without it, atoms move
-    freely and the group drops as far as needed.  Leaving the mode restores
-    the reference.
+    ``atoms`` is the reference plus a displacement;
+    no atom is created or deleted.
+    With ``irrep_lock`` an atom moves with its whole orbit, inside the irrep
+    chosen for the orbit (``irrep_choice``);
+    without it, atoms move freely and the group drops as far as needed.
+    Leaving the mode restores the reference.
     """
 
     SNAP = 0.5          # Å: an atom whose image comes this close snaps onto the element (locked)
@@ -96,7 +99,7 @@ class Molecule:
         self.changed()
 
     def changed(self, reanalyse=True):
-        """Tell the listeners; ``reanalyse=False`` during a drag keeps the old analysis."""
+        """Tells the listeners; ``reanalyse=False`` during a drag keeps the old analysis."""
         self._bonds = None
         if reanalyse:
             self._analysis = None
@@ -123,15 +126,15 @@ class Molecule:
         return self._analysis
 
     def reference_analysis(self):
-        """Analysis of the reference geometry (displacement mode)."""
+        """Returns the analysis of the reference geometry (displacement mode)."""
         if self._reference_result is None and self.displacing:
             self._reference_result = analyze(self.reference, self.DISPLACEMENT_TOL,
                                              self.reference_group)
         return self._reference_result
 
     def _symmetry(self):
-        """(centre, operations, perms) of the geometry being edited: the locked
-        group, the reference group, or the detected description group."""
+        """Returns (centre, operations, perms) of the geometry being edited:
+        the locked group, the reference group, or the detected description group."""
         result = self.reference_analysis() if self.displacing else self.analysis()
         if self.locked_group and not self.displacing:
             ops = pg.standard_operations(self.locked_group)
@@ -141,11 +144,12 @@ class Molecule:
         return result.centre, result.operations, result.perms
 
     def bonds(self):
-        """Pairs (i, j) of bonded atoms (``chemistry.bonds``); ghosts have none."""
+        """Returns the pairs (i, j) of bonded atoms (``chemistry.bonds``); ghosts have none."""
         return self._connections()[0]
 
     def weak_bonds(self):
-        """Hydrogen bonds and ion contacts; a shared proton's bonds are also in ``bonds``."""
+        """Returns the hydrogen bonds and ion contacts;
+        a shared proton's bonds are also in ``bonds``."""
         return self._connections()[1]
 
     def _connections(self):
@@ -163,7 +167,7 @@ class Molecule:
 
     # ------------------------------------------------------------------ edits
     def set_atoms(self, atoms, locked_group=None, electronic_group=None, push=True):
-        """Replace the molecule.  With ``locked_group`` the atoms are the unique ones."""
+        """Replaces the molecule.  With ``locked_group`` the atoms are the unique ones."""
         if push:
             self.push_undo()
         atoms = [copy.deepcopy(a) for a in atoms]
@@ -186,20 +190,20 @@ class Molecule:
         self.image_of = [(k, g) for _, _, k, g in expanded]
 
     def _marks(self):
-        """What refers to atoms by index: (constraints, groups, fixed, image_of)."""
+        """Returns what refers to atoms by index: (constraints, groups, fixed, image_of)."""
         return self.constraints, self.groups, self.fixed, self.image_of
 
     def _regenerate(self, marks=None):
-        """Expand the changed unique atoms; constraints, groups and fixed atoms
-        follow the images their operations generate.  ``marks``: the _marks() to
-        start from, by default the present ones."""
+        """Expands the changed unique atoms;
+        constraints, groups and fixed atoms follow the images their operations generate.
+        ``marks``: the _marks() to start from, by default the present ones."""
         images = (marks or self._marks())[3]
         self._expand()
         ops = pg.standard_operations(self.locked_group)
         self._renumber([ops[g] @ self.unique_atoms[k].position for k, g in images], marks)
 
     def _image_nearest(self, unique_index, position):
-        """Index of the image of a unique atom closest to ``position``."""
+        """Returns the index of the image of a unique atom closest to ``position``."""
         images = [i for i, (k, _) in enumerate(self.image_of) if k == unique_index]
         return min(images, key=lambda i: np.linalg.norm(self.atoms[i].position - position),
                    default=None)
@@ -212,10 +216,10 @@ class Molecule:
         return sym.project_to_site(position, ops, self.SNAP)
 
     def add_atom(self, atom):
-        """Add an atom (in locked mode: its orbit).  Returns the new atom's index,
-        or None in displacement mode, which never creates atoms.  Placed closer
-        than SNAP to an atom with the same label, it merges into that one (whose
-        index is returned)."""
+        """Adds an atom (in locked mode: its orbit).
+        Returns the new atom's index, or None in displacement mode, which never creates atoms.
+        Placed closer than SNAP to an atom with the same label, it merges into that one
+        (whose index is returned)."""
         if self.displacing:
             return None
         position = self._snap(atom.position) if self.locked_group else atom.position
@@ -234,7 +238,7 @@ class Molecule:
         return index
 
     def _same_atom_near(self, label, position, exclude=()):
-        """Index of the nearest atom with ``label`` closer than SNAP, or None."""
+        """Returns the index of the nearest atom with ``label`` closer than SNAP, or None."""
         best = None
         for i, a in enumerate(self.atoms):
             d = np.linalg.norm(a.position - position)
@@ -244,9 +248,10 @@ class Molecule:
         return None if best is None else best[1]
 
     def merge_moved(self, indices, selected=None):
-        """Free build mode, after a drag: a moved atom closer than SNAP to another
-        atom with the same label merges into it.  Returns the indices of
-        ``selected`` (default: all moved) afterwards, merged ones as their partner."""
+        """Merges moved atoms after a drag, in free build mode:
+        a moved atom closer than SNAP to another atom with the same label merges into it.
+        Returns the indices of ``selected`` (default: all moved) afterwards,
+        merged ones as their partner."""
         selected = indices if selected is None else selected
         if self.locked_group or self.displacing:
             return list(selected)
@@ -264,11 +269,10 @@ class Molecule:
         return list(dict.fromkeys(new_index[merged.get(i, i)] for i in selected))
 
     def move_atom(self, i, position, live=False, on_element=False, in_irrep=None):
-        """Move atom i (in locked mode: its orbit; in displacement mode as the
-        lock says).  ``on_element`` keeps the atom on its symmetry plane, axis or
-        point; ``in_irrep`` overrides the lock in displacement mode.  Returns
-        the atom's index afterwards, which changes when a
-        locked orbit grows or shrinks."""
+        """Moves atom i (in locked mode: its orbit; in displacement mode as the lock says).
+        ``on_element`` keeps the atom on its symmetry plane, axis or point;
+        ``in_irrep`` overrides the lock in displacement mode.
+        Returns the atom's index afterwards, which changes when a locked orbit grows or shrinks."""
         position = np.asarray(position, float)
         if self.is_fixed(i):
             return i
@@ -288,20 +292,20 @@ class Molecule:
         return i
 
     def keep_on_element(self, i, position):
-        """``position`` projected onto the symmetry element atom i sits on (in
-        displacement mode: its reference site)."""
+        """Returns ``position`` projected onto the symmetry element atom i sits on
+        (in displacement mode: its reference site)."""
         return self.element_constraint(i)(position)
 
     def element_constraint(self, i):
-        """The projection onto the plane, axis or point atom i sits on now (in
-        displacement mode: its reference site), as a function of a position."""
+        """Returns the projection onto the plane, axis or point atom i sits on now
+        (in displacement mode: its reference site), as a function of a position."""
         centre, ops, _ = self._symmetry()
         anchor = (self.reference if self.displacing else self.atoms)[i].position - centre
         projector = sym.fixed_projector(sym.stabiliser(ops, anchor, 10 * sym.MERGE_TOL))
         return lambda position: centre + projector @ (np.asarray(position, float) - centre)
 
     def grab(self, indices):
-        """Start moving atoms together; pass the result to move_grabbed."""
+        """Starts moving atoms together; pass the result to move_grabbed."""
         locked = self.locked_group and not self.displacing
         free, held = [], []
         for i in indices:
@@ -310,9 +314,10 @@ class Molecule:
         return Grabbed(free, held, self._marks())
 
     def move_grabbed(self, grabbed, delta, live=False, in_irrep=None):
-        """Shift grabbed atoms rigidly by ``delta``.  Locked, the images follow;
-        displacing, the irrep lock or ``in_irrep`` restricts the shift.  Returns
-        the grabbed atoms' indices afterwards (locked orbits may grow or shrink)."""
+        """Shifts grabbed atoms rigidly by ``delta``.
+        Locked, the images follow;
+         displacing, the irrep lock or ``in_irrep`` restricts the shift.
+        Returns the grabbed atoms' indices afterwards (locked orbits may grow or shrink)."""
         delta = np.asarray(delta, float)
         indices = [i for i, _, _ in grabbed.free]
         held = [i for i, _, _ in grabbed.held]
@@ -343,7 +348,7 @@ class Molecule:
         return indices + held
 
     def snap_to_element(self, position, radius=0.35):
-        """A point on a symmetry element (centre, axis or plane), where an atom
+        """Returns a point on a symmetry element (centre, axis or plane), where an atom
         gets fewer images: the most symmetric element within ``radius`` Å,
         else the nearest one."""
         centre, ops, _ = self._symmetry()
@@ -363,8 +368,8 @@ class Molecule:
         return centre + best[2]
 
     def preview(self, position):
-        """Where atoms would go if one were placed at ``position``: the orbit in
-        locked mode, else the position itself."""
+        """Returns where atoms would go if one were placed at ``position``:
+        the orbit in locked mode, else the position itself."""
         if not self.locked_group or self.displacing:
             return [np.asarray(position, float)]
         ops = pg.standard_operations(self.locked_group)
@@ -381,7 +386,7 @@ class Molecule:
         self.changed()
 
     def delete(self, indices):
-        """Delete atoms (in locked mode: their orbits)."""
+        """Deletes atoms (in locked mode: their orbits)."""
         indices = set(indices)
         if not indices or self.displacing:
             return
@@ -397,9 +402,10 @@ class Molecule:
         self.changed()
 
     def _renumber(self, targets, marks=None, reach=1e-2):
-        """After the atom list changed: old atom i is now the one closest to
-        targets[i], or gone if none is within ``reach`` (Å).  A constraint whose
-        atoms went or merged is dropped; a group shrinks."""
+        """Renumbers the atoms after the atom list changed:
+        old atom i is now the one closest to targets[i], or gone if none is within ``reach`` (Å).
+        A constraint whose atoms went or merged is dropped;
+         a group shrinks."""
         constraints, groups, fixed, _ = marks or self._marks()
         after = self.positions
 
@@ -421,9 +427,10 @@ class Molecule:
 
     # --------------------------------------------------------------- symmetry
     def choose_group(self, name):
-        """Describe the geometry in ``name`` (build mode): if the atoms fit it
-        within the tolerance they are snapped into it (and stay locked if they
-        were); else the geometry block is read in ``name`` (force_group).
+        """Describes the geometry in ``name`` (build mode):
+        if the atoms fit it within the tolerance they are snapped into it
+        (and stay locked if they were);
+        else the geometry block is read in ``name`` (force_group).
         Returns how far the atoms moved (Å)."""
         if self.displacing:
             self.chosen_group, self.frame_index = name, 0
@@ -452,11 +459,11 @@ class Molecule:
         return self.force_group(name)
 
     def force_group(self, name):
-        """Read the unique atoms of the current geometry block in group ``name``
-        and lock it, as if the block's ``group`` line had been changed: 
-        each unique atom whose images come closer than SNAP is snapped onto the
-        element, the orbits are expanded, and a unique atom closer than SNAP to
-        an image of an earlier one (same label) is dropped.
+        """Reads the unique atoms of the current geometry block in group ``name``
+        and locks it, as if the block's ``group`` line had been changed:
+        each unique atom whose images come closer than SNAP is snapped onto the element,
+        the orbits are expanded, and a unique atom closer than SNAP to an image of an
+        earlier one (same label) is dropped.
         Returns the largest snapping distance (Å)."""
         uniques, positions = self._unique_atoms_in_frame()
         ops = pg.standard_operations(name)
@@ -478,7 +485,7 @@ class Molecule:
         return moved
 
     def _fitted_into(self, name):
-        """(analysis, positions): the atoms symmetrized into group ``name`` 
+        """Returns (analysis, positions): the atoms symmetrized into group ``name``
         if it fits them within the tolerance, else None."""
         centroid = self.positions.mean(0)
         centred = self.positions - centroid
@@ -493,7 +500,7 @@ class Molecule:
         return result, positions
 
     def _unique_atoms_in_frame(self):
-        """(unique atoms (copies), positions of all atoms) in the standard frame
+        """Returns (unique atoms (copies), positions of all atoms) in the standard frame
         of the current group."""
         if self.locked_group and not self.displacing:
             return [copy.deepcopy(a) for a in self.unique_atoms], self.positions
@@ -502,7 +509,7 @@ class Molecule:
         return self._in_frame_of(self.analysis())
 
     def _in_frame_of(self, result):
-        """_unique_atoms_in_frame for ``result``, an analysis of the present atoms."""
+        """Returns _unique_atoms_in_frame for ``result``, an analysis of the present atoms."""
         coords = standard_coordinates(self.positions, result)
         return [self.atoms[u].moved_to(coords[u]) for u in result.unique], coords
 
@@ -515,7 +522,8 @@ class Molecule:
         self.changed()
 
     def lock(self, on):
-        """Switch locked mode; locking needs a geometry that fits the group.
+        """Switches locked mode;
+         locking needs a geometry that fits the group.
         In displacement mode the lock says whether moves keep the irrep."""
         if self.displacing:
             self.irrep_lock = bool(on)
@@ -540,7 +548,7 @@ class Molecule:
         return True
 
     def _lock_into(self, result):
-        """Lock the group of ``result`` (an analysis of the current atoms)."""
+        """Locks the group of ``result`` (an analysis of the current atoms)."""
         self.unique_atoms, coords = self._in_frame_of(result)
         self.locked_group, self.chosen_group, self.frame_index = result.description_group, None, 0
         self._expand()
@@ -548,7 +556,7 @@ class Molecule:
 
     # ------------------------------------------------------ displacement mode
     def enter_displacement(self):
-        """Fix the current geometry (symmetrized) as the reference."""
+        """Fixes the current geometry (symmetrized) as the reference."""
         if self.displacing:
             return True
         result = self.analysis()
@@ -569,7 +577,7 @@ class Molecule:
         return True
 
     def leave_displacement(self):
-        """Back to the reference geometry and build mode."""
+        """Goes back to the reference geometry and build mode."""
         if not self.displacing:
             return
         self.push_undo()
@@ -581,20 +589,20 @@ class Molecule:
 
     @property
     def displacement(self):
-        """(n, 3) displacement from the reference (displacement mode)."""
+        """The (n, 3) displacement from the reference (displacement mode)."""
         return self.positions - np.array([a.position for a in self.reference])
 
     def orbit_members(self, k):
         return np.where(self.reference_analysis().orbit == k)[0]
 
     def orbit_irrep_labels(self, k):
-        """Irreps the displacements of reference orbit k contain."""
+        """Returns the irreps the displacements of reference orbit k contain."""
         result = self.reference_analysis()
         return disp.irrep_labels(result.description_group, result.operations,
                                          result.perms, self.orbit_members(k))
 
     def chosen_irrep(self, k):
-        """The irrep reference orbit k moves in with the lock on (None: it cannot)."""
+        """Returns the irrep reference orbit k moves in with the lock on (None: it cannot)."""
         if k not in self.irrep_choice:
             labels = self.orbit_irrep_labels(k)
             symmetric = disp.totally_symmetric(
@@ -608,7 +616,7 @@ class Molecule:
                                   self.orbit_members(k), label)
 
     def set_irrep(self, k, label):
-        """Choose the irrep of reference orbit k; its displacement is projected into it."""
+        """Chooses the irrep of reference orbit k; its displacement is projected into it."""
         self.push_undo()
         self.irrep_choice[k] = label
         members = self.orbit_members(k)
@@ -636,9 +644,9 @@ class Molecule:
             self.atoms[m].position = self.reference[m].position + step
 
     def scan_files(self):
-        """The reference and the displacement in the highest group they share:
-        (group, labels, reference coordinates, displacement), in that group's
-        standard frame, with each orbit's unique atom first."""
+        """Returns the reference and the displacement in the highest group they share:
+        (group, labels, reference coordinates, displacement),
+        in that group's standard frame, with each orbit's unique atom first."""
         result = self.reference_analysis()
         d = self.displacement
         keep = disp.common_operations(result.operations, result.perms, d)
@@ -656,7 +664,7 @@ class Molecule:
 
     # ------------------------------------------------------------------ groups
     def group_atoms(self, indices):
-        """Make ``indices`` one rigid group (they leave other groups)."""
+        """Makes ``indices`` one rigid group (they leave other groups)."""
         members = tuple(sorted({int(i) for i in indices}))
         if len(members) < 2:
             return False
@@ -667,7 +675,7 @@ class Molecule:
         return True
 
     def ungroup(self, indices):
-        """Dissolve every group that holds one of ``indices``."""
+        """Dissolves every group that holds one of ``indices``."""
         hit = set(indices)
         if not any(hit & set(g) for g in self.groups):
             return False
@@ -677,7 +685,7 @@ class Molecule:
         return True
 
     def with_groups(self, indices):
-        """``indices`` plus the other members of their groups, in order."""
+        """Returns ``indices`` plus the other members of their groups, in order."""
         out = list(dict.fromkeys(int(i) for i in indices))
         for g in self.groups:
             if set(g) & set(out):
@@ -686,8 +694,8 @@ class Molecule:
 
     # ------------------------------------------------------------------- fixed
     def fix_atoms(self, indices, on=True):
-        """Fix atoms for good (with their orbits): no drag, set value or relax
-        moves them.  ``on=False`` frees the fixed atoms in their orbits."""
+        """Fixes atoms for good (with their orbits): no drag, set value or relax moves them.
+        ``on=False`` frees the fixed atoms in their orbits."""
         changed = set(int(i) for i in indices)
         if not on:
             orbit = self.analysis().orbit
@@ -706,7 +714,7 @@ class Molecule:
         return i in self.all_fixed()
 
     def all_fixed(self):
-        """The fixed atoms; locked, with their images (an orbit moves as one)."""
+        """Returns the fixed atoms; locked, with their images (an orbit moves as one)."""
         if not self.fixed or not self.locked_group or self.displacing:
             return set(self.fixed)
         orbits = {self.image_of[j][0] for j in self.fixed}
@@ -714,11 +722,11 @@ class Molecule:
 
     # ------------------------------------------------------------------ relax
     def relax(self):
-        """Pseudo-optimise with the rules of thumb in ``chemistry``.  Only totally
-        symmetric displacements are allowed, so the group stays.  Kept
-        constraints and distances inside groups are held stiffly, fixed atoms
-        (locked: with their images) exactly.  Returns the largest distance an
-        atom moved (Å)."""
+        """Pseudo-optimises with the rules of thumb in ``chemistry``.
+        Only totally symmetric displacements are allowed, so the group stays.
+        Kept constraints and distances inside groups are held stiffly,
+        fixed atoms (locked: with their images) exactly.
+        Returns the largest distance an atom moved (Å)."""
         result = self.analysis()
         if result.perms is None or not self.atoms:
             return 0.0
@@ -752,16 +760,18 @@ class Molecule:
 
     # ------------------------------------------------------------------ sites
     def free_parameters(self, i):
-        """[(name, vector, value)] of atom i's free coordinates (locked build
-        mode, standard frame; see symmetry.free_parameters), else None."""
+        """Returns [(name, vector, value)] of atom i's free coordinates (locked build
+        mode, standard frame;
+         see symmetry.free_parameters), else None."""
         if not self.locked_group or self.displacing:
             return None
         x = self.atoms[i].position
         return [(n, v, float(v @ x)) for n, v in sym.free_parameters(self.locked_group, x)]
 
     def set_free_parameter(self, i, name, value):
-        """Set atom i's free coordinate ``name``: the orbit moves, the site and
-        the other coordinates stay.  Returns atom i's index afterwards."""
+        """Sets atom i's free coordinate ``name``: the orbit moves, the site and
+        the other coordinates stay.
+        Returns atom i's index afterwards."""
         params = {n: (v, old) for n, v, old in self.free_parameters(i) or []}
         if name not in params:
             raise ValueError(f'{name} is not free for atom {i + 1}')
@@ -770,7 +780,7 @@ class Molecule:
         return self.move_atom(i, self.atoms[i].position + (value - old) * v)
 
     def site_choices(self, i):
-        """Locked build mode: the kinds of site atom i's orbit can take
+        """Returns the kinds of site atom i's orbit can take in locked build mode
         (symmetry.Site), else []."""
         if not self.locked_group or self.displacing:
             return []
@@ -778,8 +788,10 @@ class Molecule:
         return sym.site_choices(self.locked_group, self.unique_atoms[k].position)
 
     def set_site(self, i, site):
-        """Move atom i's orbit to ``site`` (one of site_choices(i)); its images
-        appear or merge.  Returns the atom's index afterwards."""
+        """Moves atom i's orbit to ``site`` (one of site_choices(i));
+         its images
+        appear or merge.
+        Returns the atom's index afterwards."""
         k = self.image_of[i][0]
         self.push_undo()
         self.unique_atoms[k].position = np.array(site.position, float)
@@ -789,20 +801,22 @@ class Molecule:
 
     # ------------------------------------------------------------ measurements
     def measurement(self, indices):
-        """The distance, angle or dihedral of 2, 3 or 4 atoms (in selection
-        order), as (Internal, value in Å or degrees), or None."""
+        """Returns the distance, angle or dihedral of 2, 3 or 4 atoms (in selection order),
+        as (Internal, value in Å or degrees), or None."""
         if len(indices) not in internals.KINDS or len(set(indices)) != len(indices):
             return None
         coordinate = internals.Internal(tuple(int(i) for i in indices))
         return coordinate, coordinate.to_display(coordinate.value(self.positions))
 
     def set_measurement(self, indices, value):
-        """Set the measurement of ``indices`` to ``value`` (Å or degrees) once.
+        """Sets the measurement of ``indices`` to ``value`` (Å or degrees) once.
         Lock on (build: locked; displacing: irrep lock): the last atom moves
-        with its orbit along the totally symmetric displacements, so the group
-        stays, and the closest reachable value is taken.  Lock off: only the
-        last atom moves; the group drops as far as needed.  Atoms grouped with the
-        last one move along rigidly.  Returns None, or a note for the status bar."""
+        with its orbit along the totally symmetric displacements, so the group stays,
+        and the closest reachable value is taken.
+        Lock off: only the last atom moves;
+         the group drops as far as needed.
+        Atoms grouped with the last one move along rigidly.
+        Returns None, or a note for the status bar."""
         coordinate, _ = self.measurement(indices)
         target = internals.Target(coordinate, coordinate.from_display(value))
         result = self.analysis()
@@ -840,7 +854,7 @@ class Molecule:
 
     # ------------------------------------------------------------- constraints
     def add_constraint(self, indices):
-        """Keep the measurement of ``indices`` in the constraint list."""
+        """Keeps the measurement of ``indices`` in the constraint list."""
         if self.measurement(indices) is None:
             return False
         atoms = tuple(int(i) for i in indices)
@@ -856,7 +870,7 @@ class Molecule:
         self.changed(reanalyse=False)
 
     def valid_constraints(self):
-        """[(index in the list, Internal, value)] of the constraints whose atoms exist."""
+        """Returns [(index in the list, Internal, value)] of the constraints whose atoms exist."""
         out = []
         for k, atoms in enumerate(self.constraints):
             if max(atoms) < len(self.atoms):
@@ -865,7 +879,7 @@ class Molecule:
         return out
 
     def _set_positions(self, positions):
-        """New positions for all atoms; in locked mode they must keep the group."""
+        """Sets new positions for all atoms; in locked mode they must keep the group."""
         if self.locked_group and not self.displacing:
             ops = pg.standard_operations(self.locked_group)
             for i, (k, gi) in enumerate(self.image_of):
@@ -877,7 +891,7 @@ class Molecule:
 
     # ----------------------------------------------------------------- export
     def unique_atom_block(self):
-        """(description group, [(label, position)]) in the group's standard frame."""
+        """Returns (description group, [(label, position)]) in the group's standard frame."""
         atoms, _ = self._unique_atoms_in_frame()
         locked = not self.displacing and self.locked_group
         return (locked or self.analysis().description_group,

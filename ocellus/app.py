@@ -96,7 +96,7 @@ class MainWindow(QMainWindow):
     TEXT_SCALES = (0.7, 2.0)
 
     def scale_text(self, factor):
-        """Ctrl +/-: all text and the canvas labels; None resets."""
+        """Scales all text and the canvas labels (Ctrl +/-); None resets."""
         scale = 1.0 if factor is None else self.ui_scale * factor
         self.ui_scale = float(np.clip(scale, *self.TEXT_SCALES))
         self.settings.setValue('text_scale', self.ui_scale)
@@ -187,7 +187,7 @@ class MainWindow(QMainWindow):
         return examples
 
     def _add_window_keys(self):
-        """Keys that work everywhere but in text fields, which keep their own."""
+        """Adds the keys that work everywhere but in text fields, which keep their own."""
         for text, shortcuts, slot in (
                 ('Undo', ['Ctrl+Z'], self.molecule.undo),
                 ('Redo', ['Ctrl+Shift+Z', 'Ctrl+Y'], self.molecule.redo),
@@ -200,8 +200,9 @@ class MainWindow(QMainWindow):
 
     def _menu_action(self, menu, text, slot, shortcut=None, checkable=False, checked=False,
                      on_trigger=False):
-        """A menu entry; a checkable one calls ``slot`` when toggled, unless
-        ``on_trigger`` (then also when the checked entry is chosen again)."""
+        """Adds a menu entry;
+        a checkable one calls ``slot`` when toggled, unless ``on_trigger``
+        (then also when the checked entry is chosen again)."""
         action = menu.addAction(text)
         action.setCheckable(checkable)
         action.setChecked(checked)
@@ -250,7 +251,8 @@ class MainWindow(QMainWindow):
             self.molecule.next_frame()
 
     def _image_style_chosen(self, style):
-        """Menu or shortcut; the asymmetric unit (4) toggles back to the last style."""
+        """Handles a choice from the menu or a shortcut;
+        the asymmetric unit (4) toggles back to the last style."""
         if style == 'hidden' and self.canvas.show['images'] == 'hidden':
             style = self._shown_style
         self._set_image_style(style)
@@ -310,8 +312,9 @@ class MainWindow(QMainWindow):
                                      else 'nothing to relax', 5000)
 
     def atom_menu(self, atom, where):
-        """Right click on an atom: arrows, group, fix.  Group and fix act on the
-        selection if the atom is in it, else on the atom; both with their groups."""
+        """Opens the right-click menu of an atom: arrows, group, fix.
+        Group and fix act on the selection if the atom is in it, else on the atom;
+        both with their groups."""
         molecule, canvas = self.molecule, self.canvas
         if atom not in canvas.selection:
             canvas.set_selection([atom])
@@ -360,7 +363,8 @@ class MainWindow(QMainWindow):
         self.canvas.update()
 
     def choose_group(self, name):
-        """The group list: describe in a subgroup, or force a group (build mode)."""
+        """Applies a group from the group list:
+        describe in a subgroup, or force a group (build mode)."""
         count = len(self.molecule.atoms)
         moved = self.molecule.choose_group(name)
         if self.molecule.locked_group == name and not self.molecule.displacing:
@@ -413,7 +417,8 @@ class MainWindow(QMainWindow):
         self._show_new_molecule()
 
     def export(self):
-        """One dialog; the file type picks the format (the extension, else the filter)."""
+        """Exports the molecule through one dialog;
+        the file type picks the format (the extension, else the filter)."""
         path, chosen = QFileDialog.getSaveFileName(self, 'Export', 'geometry.inp',
                                                    ';;'.join(EXPORT_FILTERS))
         if not path:
@@ -442,7 +447,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f'wrote {path.name}{note}', 4000)
 
     def export_figure(self):
-        """The view as a figure, cropped; the extension picks SVG, PDF, PNG or JPG."""
+        """Saves the view as a figure, cropped;
+        the extension picks SVG, PDF, PNG or JPG."""
         path, chosen = QFileDialog.getSaveFileName(self, 'Figure', 'molecule.svg',
                                                    ';;'.join(FIGURE_FILTERS))
         if not path:
@@ -455,7 +461,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f'wrote {path.name}', 4000)
 
     def save_scan(self, kind):
-        """Write <name>.inp with a Qray scan block, <name>-at.xyz (the reference)
+        """Writes <name>.inp with a Qray scan block, <name>-at.xyz (the reference)
         and <name>-along.xyz (the displacement) or <name>-towards.xyz (the end
         point), all in the highest group the reference and the displaced
         geometry share, with the same atoms in the same order."""

@@ -23,8 +23,8 @@ COVALENT_RADIUS = dict(zip(SYMBOLS, [
     1.45, 1.46, 1.48, 1.40, 1.50, 1.50, 2.60, 2.21, 2.15, 2.06, 2.00, 1.96, 1.90, 1.87,
     1.80, 1.69]))     # Cordero's table ends at Cm
 
-# Ball colours.  Main-group non-metals keep the usual CPK colours; the rest
-# follows a system: halogens from green fluorine to violet iodine,
+# Ball colours.  Main-group non-metals keep the usual CPK colours;
+# the rest follows a system: halogens from green fluorine to violet iodine,
 # noble gases in the colours of their discharge lamps, metals grey with more blue
 # further right in the table and darker further down, copper and silver as such.
 CPK = {'H': '#f2f2f0', 'C': '#a8a8a8', 'N': '#3f6fd0', 'O': '#b5241f', 'P': '#f08a2a',
@@ -38,8 +38,8 @@ NATIVE_METALS = {'Fe': '#652b22', 'Cu': '#d08860', 'Ag': '#d9dde3', 'Au': '#ffbf
 
 
 def period_and_group(element):
-    """Row and column (1-18) in the periodic table; lanthanides and actinides
-    count as group 3."""
+    """Returns the row and column (1-18) in the periodic table;
+    lanthanides and actinides count as group 3."""
     z = SYMBOLS.index(element) + 1
     periods = [(1, 2), (3, 10), (11, 18), (19, 36), (37, 54), (55, 86), (87, 118)]
     for period, (first, last) in enumerate(periods, 1):
@@ -73,7 +73,7 @@ def _hsv_to_hex(hue, saturation, value):
 
 
 def colors(element):
-    """(lit, shaded) colours of a ball."""
+    """Returns the (lit, shaded) colours of a ball."""
     lit = base_color(element)
     r, g, b = (int(lit[k:k + 2], 16) / 255 for k in (1, 3, 5))
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
@@ -89,7 +89,7 @@ LABEL_RE = re.compile(r'^([A-Za-z]{1,2})(?:\((\d+)\))?(\*)?$')
 
 
 def valence_electrons(element):
-    """Valence electrons of a main-group element (s and p block), else None."""
+    """Returns the valence electrons of a main-group element (s and p block), else None."""
     if element not in SYMBOLS:
         return None
     if element == 'H':
@@ -104,12 +104,13 @@ TETRAHEDRAL_DEGREES = 109.4712206      # arccos(-1/3)
 
 
 def ideal_angle(element, neighbours, on_lone_pairs=0):
-    """Ideal angle (degrees) between two bonds of a main-group atom with
-    ``neighbours`` bonded atoms, from its steric number (bonds + lone pairs;
-    lone pairs = min(valence - 4, valence - bonds), at least 0): 2 → 180°,
-    3 → 120°, 4 → tetrahedral.  None for metals, for steric numbers above 4
-    and for fewer than two bonds.  ``on_lone_pairs``: hydrogen bonds it accepts,
-    which count as partners but take the place of a lone pair."""
+    """Returns the ideal angle (degrees) between two bonds of a main-group atom
+    with ``neighbours`` bonded atoms, from its steric number (bonds + lone pairs;
+    lone pairs = min(valence - 4, valence - bonds), at least 0):
+    2 → 180°, 3 → 120°, 4 → tetrahedral.
+    None for metals, for steric numbers above 4 and for fewer than two partners.
+    ``on_lone_pairs``: hydrogen bonds it accepts, which count as partners
+    but take the place of a lone pair."""
     valence = valence_electrons(element)
     if valence is None or neighbours + on_lone_pairs < 2:
         return None
@@ -124,12 +125,12 @@ def covalent_radius(element):
 
 
 def ball_radius(element):
-    """Drawn radius in Å: grows with the covalent radius, but less."""
+    """Returns the drawn radius in Å: grows with the covalent radius, but less."""
     return 0.20 + 0.32 * covalent_radius(element)
 
 
 def parse_label(text):
-    """'C', 'H(2)', 'D', 'H*' -> (element, isotope or None, ghost)."""
+    """Parses an atom label: 'C', 'H(2)', 'D', 'H*' -> (element, isotope or None, ghost)."""
     match = LABEL_RE.match(text.strip())
     if not match:
         raise ValueError(f'bad atom label {text!r}: expected e.g. C, H(2), D or H*')
