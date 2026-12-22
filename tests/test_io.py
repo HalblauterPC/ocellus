@@ -138,3 +138,11 @@ def test_heavy_elements(symbol, z, row, column):
     assert SYMBOLS.index(symbol) + 1 == z
     assert period_and_group(symbol) == (row, column)
     assert parse_label(f'{symbol}*') == (symbol, None, True)
+
+
+def test_xyz_rejects_impossible_numbers():
+    for bad in ('nan', 'inf'):
+        with pytest.raises(InputError, match='line 4'):
+            read_xyz(f'2\n\nH 0 0 0\nH 0 0 {bad}\n')
+    with pytest.raises(InputError, match='line 1'):
+        read_xyz('-1\n\nH 0 0 0\nH 0 0 0.74\n')

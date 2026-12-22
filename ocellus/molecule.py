@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from typing import NamedTuple
 
 import numpy as np
 
@@ -11,6 +12,13 @@ from . import pointgroups as pg
 from . import symmetry as sym
 from .analysis import analyze, standard_coordinates
 from .elements import Atom, covalent_radius
+
+
+class Grabbed(NamedTuple):
+    """Atoms being moved together, as they were at the start of the drag."""
+    free: list      # (index, position, image_of entry or None)
+    held: list      # the same for fixed atoms, which stay
+    marks: tuple    # Molecule._marks()
 
 
 class Molecule:
@@ -53,6 +61,7 @@ class Molecule:
         self.fixed: list[int] = []                      # atoms that never move (with orbits)
         self._reference_result = None
         self.listeners = []                     # called with reanalysed: bool
+        self.renumber_listeners = []            # called with a function: old indices -> new
         self._analysis = None
         self._bonds = None
         self._undo, self._redo = [], []
@@ -172,6 +181,19 @@ class Molecule:
         self.atoms = [atom.moved_to(q) for atom, q, _, _ in expanded]
         self.image_of = [(k, g) for _, _, k, g in expanded]
 
+    def _marks(self):
+        """What refers to atoms by index: (constraints, groups, fixed, image_of)."""
+        return self.constraints, self.groups, self.fixed, self.image_of
+
+    def _regenerate(self, marks=None):
+        """Expand the changed unique atoms; constraints, groups and fixed atoms
+        follow the images their operations generate.  ``marks``: the _marks() to
+        start from, by default the present ones."""
+        images = (marks or self._marks())[3]
+        self._expand()
+        ops = pg.standard_operations(self.locked_group)
+        self._renumber([ops[g] @ self.unique_atoms[k].position for k, g in images], marks)
+
     def _image_nearest(self, unique_index, position):
         """Index of the image of a unique atom closest to ``position``."""
         images = [i for i, (k, _) in enumerate(self.image_of) if k == unique_index]
@@ -259,7 +281,7 @@ class Molecule:
             k, gi = self.image_of[i]
             g = pg.standard_operations(self.locked_group)[gi]
             self.unique_atoms[k].position = self._snap(g.T @ position)
-            self._expand()
+            self._regenerate()
             i = self._image_nearest(k, position)
         else:
             self.atoms[i].position = position
@@ -281,11 +303,13 @@ class Molecule:
         return lambda position: centre + projector @ (np.asarray(position, float) - centre)
 
     def grab(self, indices):
-        """Start moving atoms together: where each is, and (locked) which unique
-        atom and operation it comes from.  Pass the result to move_grabbed."""
+        """Start moving atoms together; pass the result to move_grabbed."""
         locked = self.locked_group and not self.displacing
-        return [(i, self.atoms[i].position.copy(), self.image_of[i] if locked else None)
-                for i in indices]
+        free, held = [], []
+        for i in indices:
+            (held if self.is_fixed(i) else free).append(
+                (i, self.atoms[i].position.copy(), self.image_of[i] if locked else None))
+        return Grabbed(free, held, self._marks())
 
     def move_grabbed(self, grabbed, delta, live=False, in_irrep=None):
         """Shift grabbed atoms rigidly by ``delta``: their distances stay.  Locked,
@@ -293,14 +317,13 @@ class Molecule:
         displacing, as the lock or ``in_irrep`` says.  Returns the grabbed atoms'
         indices afterwards (locked orbits may grow or shrink)."""
         delta = np.asarray(delta, float)
-        held = [i for i, _, _ in grabbed if self.is_fixed(i)]     # fixed atoms stay
-        grabbed = [g for g in grabbed if g[0] not in held]
-        indices = [i for i, _, _ in grabbed]
+        indices = [i for i, _, _ in grabbed.free]
+        held = [i for i, _, _ in grabbed.held]
         if self.displacing:
             lock = self.irrep_lock if in_irrep is None else in_irrep
             orbit = self.reference_analysis().orbit
             moved = set()
-            for i, start, _ in grabbed:
+            for i, start, _ in grabbed.free:
                 if lock and orbit[i] in moved:
                     continue
                 moved.add(orbit[i])
@@ -308,14 +331,16 @@ class Molecule:
         elif self.locked_group:
             ops = pg.standard_operations(self.locked_group)
             moved = {}
-            for _, start, (k, gi) in grabbed:
+            for _, start, (k, gi) in grabbed.free:
                 if k not in moved:
                     moved[k] = start + delta
                     self.unique_atoms[k].position = self._snap(ops[gi].T @ (start + delta))
-            self._expand()
-            indices = [self._image_nearest(k, start + delta) for _, start, (k, _) in grabbed]
+            self._regenerate(grabbed.marks)
+            indices = [self._image_nearest(k, start + delta)
+                       for _, start, (k, _) in grabbed.free]
+            held = [self._image_nearest(k, start) for _, start, (k, _) in grabbed.held]
         else:
-            for i, start, _ in grabbed:
+            for i, start, _ in grabbed.free:
                 self.atoms[i].position = start + delta
         self.changed(reanalyse=not live)
         return indices + held
@@ -378,20 +403,28 @@ class Molecule:
         self._renumber(before)
         self.changed()
 
-    def _renumber(self, before):
-        """After atoms were removed: find the atoms of each constraint and group
-        by position; a constraint that lost an atom goes, a group shrinks."""
+    def _renumber(self, targets, marks=None, reach=1e-2):
+        """After the atom list changed: old atom i is now the one closest to
+        targets[i], or gone if none is within ``reach`` (Å).  A constraint whose
+        atoms went or merged is dropped; a group shrinks."""
+        constraints, groups, fixed, _ = marks or self._marks()
         after = self.positions
 
         def now(i):
-            d = np.linalg.norm(after - before[i], axis=1) if len(after) else np.array([])
-            return int(d.argmin()) if len(d) and d.min() < 1e-9 else None
+            if i >= len(targets) or not len(after):
+                return None
+            d = np.linalg.norm(after - targets[i], axis=1)
+            return int(d.argmin()) if d.min() < reach else None
 
-        constraints = [tuple(now(i) for i in atoms) for atoms in self.constraints]
-        self.constraints = [c for c in constraints if None not in c]
-        groups = [tuple(j for j in map(now, atoms) if j is not None) for atoms in self.groups]
-        self.groups = [g for g in groups if len(g) > 1]
-        self.fixed = [j for j in map(now, self.fixed) if j is not None]
+        def surviving(indices):
+            return tuple(dict.fromkeys(j for j in map(now, indices) if j is not None))
+
+        self.constraints = [new for c in constraints if len(new := surviving(c)) == len(c)]
+        self.groups = [new for g in groups if len(new := surviving(g)) > 1]
+        self.fixed = sorted(surviving(fixed))
+        if marks is None:       # in a drag, move_grabbed returns the new indices instead
+            for listener in self.renumber_listeners:
+                listener(surviving)
 
     # --------------------------------------------------------------- symmetry
     def choose_group(self, name):
@@ -432,7 +465,7 @@ class Molecule:
         element, the orbits are expanded, and a unique atom closer than SNAP to
         an image of an earlier one (same label) is dropped.
         Returns the largest snapping distance (Å)."""
-        uniques = self._unique_atoms_in_frame()
+        uniques, positions = self._unique_atoms_in_frame()
         ops = pg.standard_operations(name)
         kept, images, moved = [], [], 0.0
         for atom in uniques:
@@ -447,6 +480,7 @@ class Molecule:
         self.unique_atoms = kept
         self.locked_group, self.chosen_group, self.frame_index = name, None, 0
         self._expand()
+        self._renumber(positions, reach=self.SNAP)
         self.changed()
         return moved
 
@@ -466,18 +500,19 @@ class Molecule:
         return result, positions
 
     def _unique_atoms_in_frame(self):
-        """The unique atoms of the Qray block (copies), in the standard frame of
-        the current group; without a valid group all atoms, centred."""
+        """(unique atoms (copies), positions of all atoms) in the standard frame
+        of the current group; without a valid group every atom is unique, and
+        the frame is only centred."""
         if self.locked_group and not self.displacing:
-            return [copy.deepcopy(a) for a in self.unique_atoms]
+            return [copy.deepcopy(a) for a in self.unique_atoms], self.positions
         if not self.atoms:
-            return []
+            return [], self.positions
         result = self.analysis()
         if result.perms is None:
-            centre = self.positions.mean(0)
-            return [a.moved_to(a.position - centre) for a in self.atoms]
+            coords = self.positions - self.positions.mean(0)
+            return [a.moved_to(x) for a, x in zip(self.atoms, coords)], coords
         coords = standard_coordinates(self.positions, result)
-        return [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        return [self.atoms[u].moved_to(coords[u]) for u in result.unique], coords
 
     def next_frame(self):
         self.frame_index += 1
@@ -518,6 +553,7 @@ class Molecule:
         self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
         self.locked_group, self.chosen_group, self.frame_index = result.description_group, None, 0
         self._expand()
+        self._renumber(coords, reach=self.SNAP)
 
     # ------------------------------------------------------ displacement mode
     def enter_displacement(self):
@@ -682,10 +718,7 @@ class Molecule:
             return True
         if not self.locked_group or self.displacing:
             return False
-        result = self.analysis()
-        if result.orbit is None or len(result.orbit) != len(self.atoms):
-            return False
-        return any(result.orbit[j] == result.orbit[i] for j in self.fixed if j < len(self.atoms))
+        return self.image_of[i][0] in {self.image_of[j][0] for j in self.fixed}
 
     # ------------------------------------------------------------------ relax
     def relax(self):
@@ -755,7 +788,7 @@ class Molecule:
         k = self.image_of[i][0]
         self.push_undo()
         self.unique_atoms[k].position = np.array(site.position, float)
-        self._expand()
+        self._regenerate()
         self.changed()
         return self._image_nearest(k, site.position)
 
@@ -837,7 +870,7 @@ class Molecule:
             ops = pg.standard_operations(self.locked_group)
             for i, (k, gi) in enumerate(self.image_of):
                 self.unique_atoms[k].position = ops[gi].T @ positions[i]
-            self._expand()
+            self._regenerate()
         else:
             for atom, x in zip(self.atoms, positions):
                 atom.position = np.array(x, float)

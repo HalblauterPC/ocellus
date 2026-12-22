@@ -46,6 +46,7 @@ DISPLACEMENT_HINT = ('displacing · drag: move · lock or alt: the orbit moves i
 CURSORS = {'rotate': Qt.ArrowCursor, 'move': Qt.PointingHandCursor,
            'draw': Qt.CrossCursor, 'erase': Qt.PointingHandCursor}
 BOND_HALF_WIDTH = 0.105     # Å
+CLICK_RADIUS = 4            # px: a press that moves less is a click
 TETRAHEDRAL = np.radians(109.5)
 
 
@@ -103,6 +104,8 @@ class Canvas(QWidget):
     def __init__(self, molecule, parent=None):
         super().__init__(parent)
         self.molecule = molecule
+        molecule.listeners.append(self._forget_missing_atoms)
+        molecule.renumber_listeners.append(self._follow_atoms)
         self.view_rotation = pg.rotation((1, 0, 0), -1.15) @ pg.rotation((0, 0, 1), -0.45)
         self.zoom = 70.0                    # pixels per Å
         self.pan = np.zeros(2)              # pixels
@@ -119,7 +122,8 @@ class Canvas(QWidget):
         self.hover = None
         self._press = None                  # (x, y, button, modifiers) while a button is down
         self._last = None
-        self._drag = None                   # ('move', atom, depth) or ('draw', atom or None)
+        self._drag = None                   # (kind, ...) as set in mousePressEvent
+        self._dragging = False              # the cursor has left the click radius
         self._rubber_band = None
         self._selection_rectangle = None    # move tool: drag on empty space
         self._preview = []                  # draw tool: where the atoms would go
@@ -319,10 +323,9 @@ class Canvas(QWidget):
     def _draw_measurement(self, painter):
         """The selection's measurement (2-4 atoms) and the kept constraints: a
         dashed chain in atom order and the value next to it."""
-        n = len(self.molecule.atoms)
         shown = []
         measured = self.molecule.measurement(self.selection)
-        if measured is not None and max(self.selection) < n:
+        if measured is not None:
             shown.append((*measured, self.theme.accent))
         selected = measured[0].atoms if measured is not None else None
         for _, coordinate, value in self.molecule.valid_constraints():
@@ -458,6 +461,8 @@ class Canvas(QWidget):
     def look_along(self, direction, steps=10):
         """Turn the view so that ``direction`` points at the viewer (z stays up
         unless looking along it), in a short animation."""
+        if self._turning is not None:
+            self._turning.stop()
         z = pg.unit(np.asarray(direction, float))
         up = pg.Z_AXIS if abs(z[2]) < 0.95 else pg.Y_AXIS * np.sign(z[2] or 1)
         y = pg.unit(up - np.dot(up, z) * z)
@@ -972,11 +977,27 @@ class Canvas(QWidget):
             self.selectionChanged.emit(self.selection)
         self.update()
 
+    def _forget_missing_atoms(self, _reanalysed):
+        """Undo and new molecules can leave indices past the end of the atom list."""
+        n = len(self.molecule.atoms)
+        self.selection = [i for i in self.selection if i < n]
+        if self.hover is not None and self.hover >= n:
+            self.hover = None
+        if self.arrows_on is not None and self.arrows_on >= n:
+            self.arrows_on = None
+
+    def _follow_atoms(self, surviving):
+        """The atom list was reordered; ``surviving`` maps old indices to new ones."""
+        self.selection = list(surviving(self.selection))
+        self.hover = None
+        if self.arrows_on is not None:
+            self.arrows_on = next(iter(surviving([self.arrows_on])), None)
+
     def mousePressEvent(self, event):
         x, y = event.position().x(), event.position().y()
         self._press = (x, y, event.button(), event.modifiers())
         self._last = (x, y)
-        self._drag = None
+        self._drag, self._dragging = None, False
         if event.button() != Qt.LeftButton:
             return
         direction = self.cube_direction(x, y)
@@ -986,7 +1007,6 @@ class Canvas(QWidget):
             return
         axis = self.arrow_at(x, y)
         if axis is not None:          # drag along x, y or z
-            self.molecule.push_undo()
             start = self.molecule.atoms[self.arrows_on].position.copy()
             moving = [self.arrows_on] + [i for i in self.selection if i != self.arrows_on]
             self._drag = ('axis', start, np.eye(3)[axis], self.molecule.grab(moving))
@@ -1000,7 +1020,6 @@ class Canvas(QWidget):
             elif hit not in self.selection:
                 self.set_selection(self.molecule.with_groups([hit]))
             if hit in self.selection:
-                self.molecule.push_undo()
                 start = self.molecule.atoms[hit].position.copy()
                 self._drag = ('move', start, self.depth_of(start),
                               self.molecule.grab([hit] + [i for i in self.selection if i != hit]),
@@ -1029,6 +1048,13 @@ class Canvas(QWidget):
         dx, dy = x - self._last[0], y - self._last[1]
         self._last = (x, y)
         button, modifiers = self._press[2:]
+        editing = self._drag is not None and self._drag[0] in ('axis', 'move')
+        if not self._dragging and np.hypot(x - self._press[0], y - self._press[1]) > CLICK_RADIUS:
+            self._dragging = True
+            if editing:
+                self.molecule.push_undo()
+        if editing and not self._dragging:
+            return
         left = button == Qt.LeftButton
         if self._drag and self._drag[0] == 'axis':
             _, start, axis, grabbed = self._drag
@@ -1073,17 +1099,17 @@ class Canvas(QWidget):
         if self._press is None:
             return
         x, y = event.position().x(), event.position().y()
-        dragged = np.hypot(x - self._press[0], y - self._press[1]) > 4
+        dragged = self._dragging
         drag, rectangle = self._drag, self._selection_rectangle
         self._press = self._drag = self._rubber_band = self._selection_rectangle = None
         if (event.button() == Qt.RightButton and not dragged
                 and (hit := self.atom_at(x, y)) is not None):
             self.atomMenuRequested.emit(hit, event.globalPosition())
             return
-        if drag and drag[0] == 'axis':
+        if dragged and drag and drag[0] == 'axis':
             self.molecule.changed()
             self.selectionChanged.emit(self.selection)
-        if drag and drag[0] == 'move':
+        if dragged and drag and drag[0] == 'move':
             self.selection = self.molecule.merge_moved(self.selection)
             self.molecule.changed()
             self.selectionChanged.emit(self.selection)

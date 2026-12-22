@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from .canvas import Canvas
 from .elements import Atom
-from .io import read_qray, read_xyz, scan_block, write_xyz
+from .io import read_file, read_qray, read_xyz, scan_block, write_xyz
 from .molecule import Molecule
 from .panel import Panel
 from .presets import PRESETS
@@ -386,7 +386,7 @@ class MainWindow(QMainWindow):
 
     def load_path(self, path):
         try:
-            text = Path(path).read_text()
+            text = read_file(path)
             if re.search(r'\bgeometry\s*[{(]', text, re.I):
                 geo = read_qray(text, base_dir=Path(path).parent)
                 self.molecule.set_atoms(geo.atoms, locked_group=geo.group,
@@ -409,9 +409,10 @@ class MainWindow(QMainWindow):
         if kind == 'xyz':
             path = path.with_suffix('.xyz')
             group = self.molecule.analysis().description_group
-            path.write_text(write_xyz(self.molecule.atoms, f'description group {group}'))
+            path.write_text(write_xyz(self.molecule.atoms, f'description group {group}'),
+                            encoding='utf-8')
         else:
-            path.write_text(self.panel.qray_block.toPlainText())
+            path.write_text(self.panel.qray_block.toPlainText(), encoding='utf-8')
         self.statusBar().showMessage(f'wrote {path.name}', 4000)
 
     def export_figure(self):
@@ -442,11 +443,13 @@ class MainWindow(QMainWindow):
         at, direction = Path(f'{stem}-at.xyz'), Path(f'{stem}-{kind}.xyz')
         second = d if kind == 'along' else reference + d
         atoms = [Atom.from_label(label, x) for label, x in zip(labels, reference)]
-        at.write_text(write_xyz(atoms, f'reference geometry, {group} (shared with the scan)'))
+        at.write_text(write_xyz(atoms, f'reference geometry, {group} (shared with the scan)'),
+                      encoding='utf-8')
         what = 'displacement vector (Å)' if kind == 'along' else 'end point'
         direction.write_text(write_xyz([a.moved_to(x) for a, x in zip(atoms, second)],
-                                       f'{what}, same atoms and order as {at.name}'))
-        path.write_text(scan_block(at.name, kind, direction.name, d))
+                                       f'{what}, same atoms and order as {at.name}'),
+                             encoding='utf-8')
+        path.write_text(scan_block(at.name, kind, direction.name, d), encoding='utf-8')
         self.statusBar().showMessage(f'wrote {path.name}, {at.name}, {direction.name}', 6000)
 
 def main():

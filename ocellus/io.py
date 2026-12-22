@@ -38,6 +38,12 @@ def format_number(x, digits=6):
     return '0' if s in ('-0', '') else s
 
 
+def read_file(path):
+    """Text of a file: UTF-8, with or without a byte order mark; bytes of older
+    encodings (in comments) are replaced."""
+    return Path(path).read_text(encoding='utf-8-sig', errors='replace')
+
+
 # ----------------------------------------------------------------------- xyz
 def write_xyz(atoms, comment=''):
     """atoms: list of Atom.  The element column carries the Qray label."""
@@ -59,6 +65,8 @@ def read_xyz(text):
         n = int(lines[first].split()[0])
     except (IndexError, ValueError):
         raise InputError('the first line of an xyz file is the atom count', first + 1) from None
+    if n < 0:
+        raise InputError('the atom count is negative', first + 1)
     atom_lines = [k for k in range(first + 2, len(lines)) if lines[k].strip()][:n]
     if len(atom_lines) < n and first + 1 < len(lines) and _looks_like_atom(lines[first + 1]):
         atom_lines = [first + 1] + atom_lines       # no comment line: the atoms start at once
@@ -80,9 +88,12 @@ def _atom(words, line):
     if len(words) < 4:
         raise InputError(f'expected an atom line "label x y z", got {" ".join(words)!r}', line)
     try:
-        return Atom.from_label(words[0], [float(w) for w in words[1:4]])
-    except ValueError as exeption:
-        raise InputError(str(exeption), line) from None
+        position = [float(w) for w in words[1:4]]
+        if not np.isfinite(position).all():
+            raise ValueError(f'coordinates must be finite, got {" ".join(words[1:4])!r}')
+        return Atom.from_label(words[0], position)
+    except ValueError as error:
+        raise InputError(str(error), line) from None
 
 
 # ---------------------------------------------------------------------- Qray
@@ -129,7 +140,7 @@ def read_qray(text, base_dir=None):
                 raise InputError('file takes one path', line)
             path = Path(base_dir or '.') / words[1]
             try:
-                geo.atoms += read_xyz(path.read_text())
+                geo.atoms += read_xyz(read_file(path))
             except OSError as ex:
                 raise InputError(f'cannot read {path}: {ex.strerror}', line) from None
             atom_lines += [line] * (len(geo.atoms) - len(atom_lines))

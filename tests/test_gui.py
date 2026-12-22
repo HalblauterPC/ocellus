@@ -616,3 +616,121 @@ def test_atom_list_shows_free_parameters_when_locked(window):
 def test_window_has_title_and_icon(window):
     assert window.windowTitle() == 'Ocellus: a symmetry-adapted molecule viewer'
     assert not window.windowIcon().pixmap(64, 64).isNull()
+
+
+def test_undo_forgets_atoms_that_are_gone(window):
+    """A selection of undone atoms must not reach the painting code."""
+    window.load_preset('Water (C2v)')
+    molecule, canvas = window.molecule, window.canvas
+    for z in (3, 4.5):
+        molecule.add_atom(Atom('C', None, [z, 0, 0]))
+    canvas.set_selection([0, 4])
+    canvas.show_arrows(4)
+    canvas.hover = 4
+    molecule.undo()
+    assert (canvas.selection, canvas.arrows_on, canvas.hover) == ([0], None, None)
+    assert not canvas.grab().isNull()
+
+
+def test_the_selection_follows_its_atoms_when_locking(window):
+    window.load_preset('Benzene (D6h)')
+    window.canvas.set_selection([0, 1])
+    window.molecule.lock(True)
+    assert [window.molecule.atoms[i].label for i in window.canvas.selection] == ['C', 'H']
+
+
+@pytest.mark.parametrize('locale', ['en_US', 'de_DE'])
+@pytest.mark.parametrize('typed,value', [(None, 0.9578), ('1.2', 1.2), ('1,2', 1.2)])
+def test_measurements_read_point_and_comma_in_every_locale(app, window, locale, typed, value):
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    default = QtCore.QLocale()
+    QtCore.QLocale.setDefault(QtCore.QLocale(locale))
+    try:
+        w = MainWindow()
+        w.load_preset('Water (C2v)')
+        w.canvas.set_selection([0, 1])
+        w.panel.refresh()
+        field = w.panel.measure_value
+        if typed is not None:
+            field.clear()
+            qt_test.keyClicks(field, typed)
+        qt_test.keyClick(field, QtCore.Qt.Key_Return)
+        assert w.molecule.measurement((0, 1))[1] == pytest.approx(value, abs=1e-4)
+    finally:
+        QtCore.QLocale.setDefault(default)
+
+
+def test_two_quick_cube_clicks_leave_the_view_free(app, window):
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    canvas = window.canvas
+    canvas.look_along((1, 0, 0))
+    qt_test.qWait(50)
+    canvas.look_along((0, 1, 0))
+    qt_test.qWait(500)
+    assert np.allclose(canvas.view_rotation[2], [0, 1, 0])
+    turned = pg.rotation([0, 0, 1], 0.5)
+    canvas.view_rotation = turned.copy()
+    qt_test.qWait(100)
+    assert np.allclose(canvas.view_rotation, turned)
+
+
+def test_a_click_is_not_an_edit(window):
+    """Selecting an atom in the move tool adds no undo step, keeps redo and
+    does not analyse again; a drag does all three once."""
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    window.load_preset('Water (C2v)')
+    molecule, canvas = window.molecule, window.canvas
+    canvas.fit()
+    canvas.set_tool('move')
+    molecule.add_atom(Atom('C', None, [3.0, 0, 0]))
+    molecule.undo()
+    analysis, undo, redo = molecule.analysis(), len(molecule._undo), len(molecule._redo)
+    at = QtCore.QPoint(*map(round, canvas.project(molecule.positions)[0][0]))
+    left, none = QtCore.Qt.LeftButton, QtCore.Qt.NoModifier
+    qt_test.mouseClick(canvas, left, none, at)
+    assert canvas.selection
+    assert (len(molecule._undo), len(molecule._redo)) == (undo, redo)
+    assert molecule.analysis() is analysis
+    before = molecule.positions
+    qt_test.mousePress(canvas, left, none, at)
+    for step in (20, 40):
+        to = QtCore.QPointF(at.x() + step, at.y())
+        canvas.mouseMoveEvent(QtGui.QMouseEvent(QtCore.QEvent.MouseMove, to, to,
+                                                QtCore.Qt.NoButton, left, none))
+    qt_test.mouseRelease(canvas, left, none, at + QtCore.QPoint(40, 0))
+    assert not np.allclose(molecule.positions, before)
+    assert (len(molecule._undo), len(molecule._redo)) == (undo + 1, 0)
+    molecule.undo()
+    assert np.allclose(molecule.positions, before)
+
+
+def test_group_menus_do_not_pile_up(app, window):
+    menu = window.panel.group_menu
+    window.panel.refresh()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    count = len(menu.findChildren(QtWidgets.QMenu))
+    for _ in range(5):
+        window.panel.refresh()
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    assert len(menu.findChildren(QtWidgets.QMenu)) == count
+
+
+def test_files_are_utf8_whatever_the_system_encoding(window, tmp_path, monkeypatch):
+    """The scan block holds a λ; Windows' default cp1252 cannot write it."""
+    from pathlib import Path
+    write, read = Path.write_text, Path.read_text
+    monkeypatch.setattr(Path, 'write_text', lambda self, text, encoding='cp1252', **k:
+                        write(self, text, encoding=encoding, **k))
+    monkeypatch.setattr(Path, 'read_text', lambda self, encoding='cp1252', **k:
+                        read(self, encoding=encoding, **k))
+    window.load_preset('Water (C2v)')
+    window.molecule.enter_displacement()
+    window.molecule.move_atom(0, window.molecule.positions[0] + [0, 0, 0.1])
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getSaveFileName',
+                        lambda *a, **k: (str(tmp_path / 'scan.inp'), ''))
+    window.save_scan('along')
+    assert 'λ' in read(tmp_path / 'scan.inp', encoding='utf-8')
+    window.molecule.leave_displacement()
+    (tmp_path / 'bom.xyz').write_bytes('\ufeff1\nÅ\nHe 0 0 0\n'.encode())
+    window.load_path(tmp_path / 'bom.xyz')
+    assert [a.label for a in window.molecule.atoms] == ['He']

@@ -4,8 +4,8 @@ from __future__ import annotations
 import re
 
 import numpy as np
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QColor, QDoubleValidator, QFont, QGuiApplication
+from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -38,8 +38,18 @@ from .theme import lock_pixmap
 COLUMNS = ['#', 'Atom', 'x', 'y', 'z', 'Site', 'Γ (orbit)']
 ATOM = Qt.UserRole              # item data: the atom index
 PARAMETER = Qt.UserRole + 1     # item data per coordinate column: the free parameter's name
+# QDoubleValidator would read '.' or ',' as a thousands separator, by locale
+NUMBER = QRegularExpressionValidator(QRegularExpression(r'-?\d*[.,]?\d*'))
 EDITABLE_COLUMNS = {1, 2, 3, 4}
 COORDINATE_COLUMNS = {2, 3, 4}
+
+
+def number(text):
+    """A finite number typed with a decimal point or comma, else ValueError."""
+    value = float(text.replace(',', '.'))
+    if not np.isfinite(value):
+        raise ValueError(f'{text!r} is not a number')
+    return value
 
 
 def group_html(name):
@@ -267,6 +277,8 @@ class Panel(QWidget):
         """The group menu: the subgroups that fit (describe in), then in build
         mode every group by family, as fly-outs (force)."""
         menu, molecule = self.group_menu, self.molecule
+        for family_menu in menu.findChildren(QMenu):
+            family_menu.deleteLater()       # clear() keeps submenus alive
         menu.clear()
         self.group_button.setText(f'{result.description_group}  ▾')
         fitting = list(result.group_choices)
@@ -487,7 +499,7 @@ class Panel(QWidget):
         self.measure_row = QWidget()
         self.measure_name = QLabel('', objectName='sub')
         self.measure_value = QLineEdit(maximumWidth=110, alignment=Qt.AlignRight)
-        self.measure_value.setValidator(QDoubleValidator())
+        self.measure_value.setValidator(NUMBER)
         self.measure_value.setToolTip('Type a value and press Enter: the last-selected atom\n'
                                       'moves with its orbit, the group stays')
         self.measure_value.returnPressed.connect(self._set_measurement)
@@ -530,7 +542,7 @@ class Panel(QWidget):
     def _apply_value(self, atoms, field):
         """Set the measurement of ``atoms`` to the value typed in ``field``."""
         try:
-            value = float(field.text().replace(',', '.'))
+            value = number(field.text())
         except ValueError:
             return
         note = self.molecule.set_measurement(atoms, value)
@@ -572,7 +584,7 @@ class Panel(QWidget):
             row = QWidget()
             field = QLineEdit(self._measure_text(coordinate, value), maximumWidth=110,
                               alignment=Qt.AlignRight)
-            field.setValidator(QDoubleValidator())
+            field.setValidator(NUMBER)
             field.setToolTip('Type a value and press Enter: only this constraint is set')
             field.returnPressed.connect(
                 lambda atoms=coordinate.atoms, f=field: self._apply_value(atoms, f))
@@ -619,11 +631,11 @@ class Panel(QWidget):
                 self.molecule.set_label(i, *parse_label(text))
             elif column in COORDINATE_COLUMNS and item.data(column, PARAMETER):
                 name = item.data(column, PARAMETER)
-                value = float(text.replace('=', ' ').split()[-1])      # "r 1.2", "r = 1.2", "1.2"
+                value = number(text.replace('=', ' ').split()[-1])      # "r 1.2", "r = 1.2", "1.2"
                 self.molecule.set_free_parameter(i, name, value)
             elif column in COORDINATE_COLUMNS:
                 position = self.molecule.atoms[i].position.copy()
-                position[column - 2] = float(text)
+                position[column - 2] = number(text)
                 self.molecule.push_undo()
                 self.molecule.move_atom(i, position)
         except ValueError as ex:

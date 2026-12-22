@@ -7,6 +7,7 @@ import pytest
 
 from ocellus import presets
 from ocellus.analysis import analyze
+from ocellus.elements import Atom
 from ocellus.internals import Internal, Target, solve, symmetric_basis
 from ocellus.molecule import Molecule
 
@@ -204,3 +205,79 @@ def test_fixed_atoms_do_not_move():
     assert sorted(m.move_grabbed(grabbed, np.array([0.3, 0, 0]))) == [1, 2]
     assert np.allclose(m.positions[2], before[2]) and not np.allclose(m.positions[1], before[1])
     assert 'fixed' in m.set_measurement([0, 2], 1.2)
+
+
+# Constraints, groups and fixed atoms belong to atoms, not to list positions.
+def test_locking_keeps_marks_on_their_atoms():
+    """Locking sorts benzene's C H C H ... by orbit into C6 H6."""
+    m = Molecule()
+    m.set_atoms(presets.benzene())
+    m.fix_atoms([1])
+    m.add_constraint((0, 1))
+    m.group_atoms([2, 3])
+    assert m.lock(True)
+    assert [m.atoms[i].label for i in m.fixed] == ['H']
+    (_, coordinate, value), = m.valid_constraints()
+    assert [m.atoms[i].label for i in coordinate.atoms] == ['C', 'H']
+    assert value == pytest.approx(1.084, abs=1e-3)
+    assert sorted(m.atoms[i].label for i in m.groups[0]) == ['C', 'H']
+
+
+def _c3v_molecule():
+    m = Molecule()
+    m.set_atoms([Atom('O', None, [0, 0, 1.0]), Atom('H', None, [0, 0, -1.5]),
+                 Atom('C', None, [2, 0, -2])], locked_group='C3v')
+    return m
+
+
+def test_a_growing_orbit_keeps_marks_on_their_atoms():
+    m = _c3v_molecule()                         # O H C C C
+    m.fix_atoms([2])
+    m.add_constraint((1, 4))
+    distance = m.valid_constraints()[0][2]
+    m.move_atom(0, [1.5, 0, 1.0])               # O leaves the axis: O O O H C C C
+    assert len(m.atoms) == 7
+    assert [m.atoms[i].label for i in m.fixed] == ['C']
+    (_, coordinate, value), = m.valid_constraints()
+    assert [m.atoms[i].label for i in coordinate.atoms] == ['H', 'C']
+    assert value == pytest.approx(distance)
+
+
+def test_a_drag_across_an_axis_keeps_the_constraint():
+    """On the axis the three O are one atom; the drag goes on to the other side."""
+    m = _c3v_molecule()
+    m.move_atom(0, [1.5, 0, 1.0])
+    m.add_constraint((0, 1))
+    grabbed = m.grab([0])
+    m.move_grabbed(grabbed, [-1.5, 0, 0], live=True)
+    assert len(m.atoms) == 5
+    m.move_grabbed(grabbed, [-3.0, 0, 0])
+    assert len(m.atoms) == 7
+    (_, coordinate, value), = m.valid_constraints()
+    assert [m.atoms[i].label for i in coordinate.atoms] == ['O', 'O']
+    assert value == pytest.approx(1.5 * np.sqrt(3))
+
+
+def test_a_fixed_atom_stays_while_another_orbit_grows():
+    m = _c3v_molecule()
+    m.fix_atoms([2])
+    before = m.atoms[2].position.copy()
+    grabbed = m.grab([0, 2])
+    for x in (0.8, 1.5):
+        moved = m.move_grabbed(grabbed, [x, 0, 0], live=True)
+    assert sorted(m.atoms[i].label for i in moved) == ['C', 'O']
+    fixed, = m.fixed
+    assert np.allclose(m.atoms[fixed].position, before)
+
+
+def test_forcing_a_group_drops_constraints_of_atoms_that_go():
+    m = _c3v_molecule()
+    m.add_constraint((0, 1))                    # O-H on the axis: both stay
+    m.force_group('C1')                         # the unique atoms only
+    (_, coordinate, value), = m.valid_constraints()
+    assert [m.atoms[i].label for i in coordinate.atoms] == ['O', 'H']
+    assert value == pytest.approx(2.5)
+    m = _c3v_molecule()
+    m.add_constraint((3, 4))                    # two images of C: gone in C1
+    m.force_group('C1')
+    assert m.constraints == []
