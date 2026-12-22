@@ -6,13 +6,21 @@ build-backend = "setuptools.build_meta"
 name = "ocellus"
 version = "0.1.0"
 description = "Ocellus: a symmetry-adapted molecule viewer (point groups, unique atoms, displacements)"
-requires-python = ">=3.9"
+readme = "README.md"
+requires-python = ">=3.10"
 dependencies = ["PySide6>=6.5", "numpy>=1.22"]
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "Paul A. Albrecht"}]
+keywords = ["chemistry", "molecule viewer", "symmetry", "point groups"]
+
+[project.urls]
+Repository = "https://github.com/HalblauterPC/ocellus"
+Changelog = "https://github.com/HalblauterPC/ocellus/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-test = ["pytest", "pyscf"]   # PySCF is the symmetry-detection oracle
+# PySCF is an independent reference; it does not run on Windows, its tests are skipped there
+test = ["pytest", "pyscf; platform_system != 'Windows'"]
 
 [project.scripts]
 ocellus = "ocellus.app:main"
@@ -30,4 +38,5 @@ line-length = 100
 # pycodestyle, pyflakes, import order, pep8 naming, bugbear, pyupgrade
 select = ["E", "W", "F", "I", "N", "B", "UP"]
 # Qt keeps its camelCase names: overrides (paintEvent, ...) and signals (selectionChanged)
-ignore = ["N802", "N815"]
+# zip needs no strict= where both lists come from the same atoms (B905)
+ignore = ["N802", "N815", "B905"]

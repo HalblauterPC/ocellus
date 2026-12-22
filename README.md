@@ -119,7 +119,7 @@ Ocellus is tested on Linux; Windows and macOS should work, but are not tested re
 
 ### For developers
 
-Editable, with the test tools (not on Windows, which PySCF does not support):
+Editable, with the test tools (on Windows without PySCF, which does not support it; its tests are skipped):
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[test]' ruff
