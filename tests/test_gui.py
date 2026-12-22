@@ -440,3 +440,52 @@ def test_ctrl_drag_turns_the_view_in_the_screen_plane(window):
     turn = [np.arctan2(-(q - centre)[1], (q - centre)[0])
             - np.arctan2(-(p - centre)[1], (p - centre)[0]) for p, q in zip(before, after)]
     assert np.allclose(np.mod(turn, 2 * np.pi), np.pi / 2, atol=0.05)
+
+
+def test_clip_half_plane_by_hand():
+    from ocellus.canvas import clip_half_plane
+    square = np.array([[0, 0], [2, 0], [2, 2], [0, 2]], float)
+    right = clip_half_plane(square, np.array([1.0, 0]), np.array([1.0, 0]))
+    assert sorted(map(tuple, right)) == [(1, 0), (1, 2), (2, 0), (2, 2)]
+    assert len(clip_half_plane(square, np.array([5.0, 0]), np.array([1.0, 0]))) == 0
+
+
+def test_no_black_sticks_seen_from_the_side(window):
+    """Paul (2026-12-22): sticks half filled black at some angles.  A stick in
+    the screen plane has a round end of zero width, on which Qt's path booleans
+    failed.  Ferrocene drawn in D5d and seen onto the mirror plane holding a C and
+    its H has such sticks; every visible stick half must show its atom's colour
+    halfway along, not the outline."""
+    from ocellus.elements import Atom
+    molecule, canvas = window.molecule, window.canvas
+    window.new_molecule()
+    window.choose_group('D5d')
+    for label, p in (('Fe', [0, 0, 0]), ('C', [1.15, 0.37, 1.7]), ('H', [2.15, 0.70, 1.75])):
+        molecule.add_atom(Atom.from_label(label, molecule.snap_to_element(np.array(p, float))))
+    e1, e2 = np.array([np.cos(np.pi / 10), np.sin(np.pi / 10), 0]), np.array([0, 0, 1.0])
+    outline = QtGui.QColor(canvas.theme.outline)
+    atoms = molecule.atoms
+    checked, black = 0, []
+    for relaxed in (False, True):
+        if relaxed:
+            molecule.relax()
+        x = molecule.positions
+        for zoom in np.linspace(60, 140, 9):        # the failure hung on exact pixels
+            canvas.view_rotation = np.array([e1, e2, np.cross(e1, e2)])
+            canvas.view_centre, canvas.pan, canvas.zoom = np.zeros(3), np.zeros(2), zoom
+            image = canvas.grab().toImage()
+            ratio = image.devicePixelRatio()
+            for i, j in molecule.bonds():
+                stick = canvas._visible_stick(x[i], x[j], atoms[i], atoms[j])
+                if stick is None:
+                    continue
+                (a, middle, b), _ = stick[0]
+                for end in (a, b):
+                    q = (middle + end) / 2
+                    if np.linalg.norm(end - middle) < 6 or canvas.atom_at(*q) is not None:
+                        continue
+                    checked += 1
+                    pixel = image.pixelColor(round(q[0] * ratio), round(q[1] * ratio))
+                    if abs(pixel.lightness() - outline.lightness()) < 25:
+                        black.append((relaxed, zoom, i, j))
+    assert checked > 100 and black == []

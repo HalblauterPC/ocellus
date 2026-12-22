@@ -19,7 +19,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QTransform,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -60,6 +59,33 @@ def paper_pixmap(rgb, grain, size=256):
 
 def point(xy):
     return QPointF(float(xy[0]), float(xy[1]))
+
+
+
+CAP_POINTS = 13         # points on the half ellipse closing a stick
+SEAM_OVERLAP = 0.8      # px the first stick half reaches under the second
+
+
+def clip_half_plane(points, origin, direction):
+    """The part of a polygon (n, 2) on the side of the line through ``origin``
+    that ``direction`` points to (Sutherland-Hodgman, one edge)."""
+    if len(points) == 0:
+        return points
+    d = (points - origin) @ direction
+    out = []
+    for k in range(len(points)):
+        p, q, dp, dq = points[k - 1], points[k], d[k - 1], d[k]
+        if dq >= 0:
+            if dp < 0:
+                out.append(p + (q - p) * dp / (dp - dq))
+            out.append(q)
+        elif dp >= 0:
+            out.append(p + (q - p) * dp / (dp - dq))
+    return np.array(out).reshape(-1, 2)
+
+
+def polygon_points(points):
+    return QPolygonF([QPointF(*p) for p in points])
 
 
 class Canvas(QWidget):
@@ -583,54 +609,55 @@ class Canvas(QWidget):
             return
         along = (b - a) / length
         normal = np.array([-along[1], along[0]])
-        angle = float(np.degrees(np.arctan2(along[1], along[0])))
         half = BOND_HALF_WIDTH * self.zoom
         rim = min(max(0.2 * half, 1.4), 5.0)
-        far = length + 4 * half
 
-        def polygon(*corners):
-            path = QPainterPath()
-            path.addPolygon(QPolygonF([point(c) for c in corners]))
-            return path
+        def capsule(p0, p1, width, caps):
+            """Band from p0 to p1 of half width ``width``, closed by the outer
+            halves of elliptic caps (the round stick end seen at an angle) at
+            the ends in ``caps``: one polygon, no path booleans (they fail on
+            near-degenerate shapes and left black sticks)."""
+            u = p1 - p0
+            u = u / max(np.linalg.norm(u), 1e-9)
+            n = np.array([-u[1], u[0]])
+            reach = half * squash + (width - half)
+            t = np.linspace(np.pi / 2, -np.pi / 2, CAP_POINTS)[:, None]
+            arc = np.cos(t) * reach * u + np.sin(t) * width * n          # +n → tip → -n
+            capped = [any(c is end for c in caps) for end in (p0, p1)]
+            square = np.array([n * width, -n * width])
+            head = p1 + (arc if capped[1] else square)
+            tail = p0 - (arc if capped[0] else square)
+            return np.vstack([head, tail])
 
-        def stick(p0, p1, width, caps):
-            """Band from p0 to p1, closed by elliptic caps at the given ends."""
-            path = polygon(p0 + normal * width, p1 + normal * width,
-                           p1 - normal * width, p0 - normal * width)
-            for end in caps:
-                cap = QPainterPath()
-                cap.addEllipse(QPointF(0, 0), half * squash + (width - half), width)
-                path = path.united(QTransform().translate(*end).rotate(angle).map(cap))
-            return path
+        outline = capsule(a, b, half + rim, (a, b))
+        light_edge = a + normal * 0.35 * half            # beyond it (+normal): shaded side
 
-        outline = stick(a, b, half + rim, (a, b))
-        shaded = polygon(a + normal * 0.35 * half - along * far,       # away from the light
-                         b + normal * 0.35 * half + along * far,
-                         b + normal * far + along * far, a + normal * far - along * far)
-
-        def draw_half(p, end, k, pale):
+        def draw_half(p, end, k, pale, overlap):
             side = -along if end is a else along        # this half: from the middle outwards
-            region = polygon(middle + normal * far, middle - normal * far,
-                             middle - normal * far + side * far, middle + normal * far + side * far)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(self.theme.outline))
-            p.drawPath(outline.intersected(region))
+            p.drawPolygon(polygon_points(clip_half_plane(outline, middle - side * overlap, side)))
             lit, shade = self._atom_colors(self.molecule.atoms[k].element, pale)
-            body = stick(middle, end, half, (end,))
+            body = capsule(middle - side * overlap, end, half, (end,))
             p.setBrush(lit)
-            p.drawPath(body)
+            p.drawPolygon(polygon_points(body))
             p.setBrush(shade)
-            p.drawPath(body.intersected(shaded))
+            p.drawPolygon(polygon_points(clip_half_plane(body, light_edge, normal)))
 
-        for end, k, pale in ((a, atom_indices[0], faded[0]), (b, atom_indices[1], faded[1])):
-            if self._translucent(pale):
+        layered = [self._translucent(pale) for pale in faded]
+        for n_half, (end, k, pale) in enumerate(((a, atom_indices[0], faded[0]),
+                                                 (b, atom_indices[1], faded[1]))):
+            # the first half reaches a little past the middle, under the second,
+            # so no anti-aliased seam shows between them
+            overlap = SEAM_OVERLAP if n_half == 0 and not any(layered) else 0.0
+            if layered[n_half]:
                 reach = half + rim + 2
                 corners = np.array([a, b])
                 lo, hi = corners.min(0) - reach, corners.max(0) + reach
                 self._translucent_layer(painter, QRectF(*lo, *(hi - lo)),
-                                        lambda p, e=end, k=k, f=pale: draw_half(p, e, k, f))
+                                        lambda p, e=end, k=k, f=pale: draw_half(p, e, k, f, 0.0))
             else:
-                draw_half(painter, end, k, pale)
+                draw_half(painter, end, k, pale, overlap)
 
     # ------------------------------------------------------ symmetry elements
     def _displacement_primitives(self, screen):
