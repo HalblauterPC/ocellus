@@ -315,3 +315,23 @@ def test_straight_target_gradient_and_goal():
                          - target.error(x - step.reshape(4, 3))) / 2e-6
     assert np.allclose(target.row(x), numeric, atol=1e-7)
     assert np.allclose(target.error(np.outer([0, 5, 1, 3], [1, 2, 2])), 0)
+
+
+def test_a_set_value_moves_the_whole_group():
+    """C-C to 1.7 Å with the CH3 of the second C grouped: it stays rigid and the
+    other half stays put.  Within the group nothing can be set."""
+    m = Molecule()
+    m.set_atoms(presets.ethane())
+    group = [i for i in range(8) if m.atoms[i].position[2] < 0]
+    m.group_atoms(group)
+    before = m.positions
+    assert m.set_measurement((0, 1), 1.7) is None
+    x = m.positions
+    assert Internal((0, 1)).value(x) == pytest.approx(1.7)
+    for a in group:
+        for b in group:
+            assert np.linalg.norm(x[a] - x[b]) == pytest.approx(
+                np.linalg.norm(before[a] - before[b]), abs=1e-6)
+    others = [i for i in range(8) if i not in group]
+    assert np.allclose(x[others], before[others])
+    assert 'ungroup' in m.set_measurement(group[:2], 1.2)

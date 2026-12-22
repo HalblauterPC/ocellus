@@ -1,4 +1,4 @@
-"""File formats: xyz and Qray's ``geometry`` block.
+"""File formats: xyz, Qray's ``geometry`` block and Z-matrices (export only).
 
 The Qray format:
 - atom labels: ``C``, isotopes ``H(2)`` (also ``D``, ``T``), ghost atoms ``H*``
@@ -19,6 +19,7 @@ import numpy as np
 from . import pointgroups as pg
 from . import symmetry as sym
 from .elements import Atom
+from .internals import Internal
 
 BRACKETS = {'{': '}', '(': ')'}
 GEOMETRY_KEYS = ('group', 'electronic_group', 'file')
@@ -94,6 +95,74 @@ def _atom(words, line):
         return Atom.from_label(words[0], position)
     except ValueError as error:
         raise InputError(str(error), line) from None
+
+
+# ------------------------------------------------------------------ Z-matrix
+MIN_ANGLE, MAX_ANGLE = 5.0, 175.0       # degrees: a direction defined by two others
+
+
+def write_zmatrix(atoms, bonds=()):
+    """The atoms, in their order, as the lines of a Gaussian Z-matrix: element,
+    then bond, angle and dihedral partner with their values (Å, degrees).
+
+    ORCA reads the file with ``* gzmtfile 0 1 name.gzmt``; for Gaussian the lines go
+    below the charge and multiplicity.  Where atoms are in line a dummy atom X
+    goes before them, as Gaussian allows no angle of 180°.  Isotopes are left out."""
+    if any(a.ghost for a in atoms):
+        raise ValueError('Gaussian and ORCA write ghost atoms differently; delete them first')
+    neighbours = [set() for _ in atoms]
+    for i, j in bonds:
+        neighbours[i].add(j)
+        neighbours[j].add(i)
+    placed, source, lines = [], [], []      # positions; atom index or None for X
+
+    def place(name, position, index=None):
+        partners = _zmatrix_partners(position, placed, [
+            k for k, i in enumerate(source) if index is not None and i in neighbours[index]])
+        if partners is None:
+            nearest = min(placed, key=lambda p: np.linalg.norm(p - position))
+            place('X', nearest + pg.perpendicular(position - nearest))
+            place(name, position, index)
+            return
+        fields = [name]
+        points = [position, *(placed[k] for k in partners)]
+        for n, k in enumerate(partners, 2):
+            q = Internal(tuple(range(n)))
+            fields.append(f'{k + 1:d} {q.to_display(q.value(np.array(points))):.6f}')
+        lines.append(' '.join(fields))
+        placed.append(np.asarray(position, float))
+        source.append(index)
+
+    for i, atom in enumerate(atoms):
+        place(atom.element, atom.position, i)
+    return '\n'.join(lines) + '\n'
+
+
+def _zmatrix_partners(position, placed, bonded):
+    """Up to three placed points that fix ``position`` by a distance, an angle and a
+    dihedral, bonded and near ones first; None if all are in line with it."""
+    def by_distance(points, centre):
+        return sorted(points, key=lambda k: np.linalg.norm(placed[k] - centre))
+
+    def bent(a, b, c):
+        cosine = pg.unit(a - b) @ pg.unit(c - b)
+        return MIN_ANGLE < np.degrees(np.arccos(np.clip(cosine, -1, 1))) < MAX_ANGLE
+
+    every = range(len(placed))
+    first = by_distance(bonded, position)
+    first += [k for k in by_distance(every, position) if k not in first]
+    if len(placed) < 2:
+        return first
+    for b in first:
+        for a in by_distance(every, placed[b]):
+            if a == b or not bent(position, placed[b], placed[a]):
+                continue
+            if len(placed) == 2:
+                return [b, a]
+            for d in by_distance(every, placed[a]):
+                if d not in (a, b) and bent(placed[b], placed[a], placed[d]):
+                    return [b, a, d]
+    return None
 
 
 # ---------------------------------------------------------------------- Qray

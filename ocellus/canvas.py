@@ -234,7 +234,7 @@ class Canvas(QWidget):
         arrow moves the selection along that axis."""
         self.arrows_on = atom
         if atom is not None and atom not in self.selection:
-            self.set_selection(self.molecule.with_groups([atom]))
+            self.set_selection([atom])
         self.update()
 
     def _arrow_ends(self):
@@ -325,11 +325,12 @@ class Canvas(QWidget):
         fade_images = (self.show['images'] != 'same' and result is not None
                        and result.perms is not None)
         faded = [fade_images and i not in result.unique for i in range(len(atoms))]
-        self._orbit_mates = set()        # images of the selected atoms: a subtle ring
+        # a subtle ring: what moves along with the selected atoms (group, images)
+        self._orbit_mates = set(self.molecule.with_groups(self.selection)) - set(self.selection)
         if result is not None and result.orbit is not None and self.selection:
             orbits = {result.orbit[i] for i in self.selection if i < len(result.orbit)}
-            self._orbit_mates = {i for i in range(len(atoms))
-                                 if result.orbit[i] in orbits and i not in self.selection}
+            self._orbit_mates |= {i for i in range(len(atoms))
+                                  if result.orbit[i] in orbits and i not in self.selection}
         hidden = self.hidden_atoms()
         self._pinned = self.molecule.all_fixed()
         prims = [(depth[i], BALLS, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
@@ -776,9 +777,9 @@ class Canvas(QWidget):
         if hit is None:
             return drags.SelectRectangle(self, x, y, add=shift)
         if shift:
-            self.set_selection(set(self.selection) ^ set(self.molecule.with_groups([hit])))
+            self.set_selection(set(self.selection) ^ {hit})
         elif hit not in self.selection:
-            self.set_selection(self.molecule.with_groups([hit]))
+            self.set_selection([hit])
         if hit not in self.selection:           # shift took it out
             return drags.Drag(self, x, y)
         return drags.MoveAtoms(self, x, y, hit)

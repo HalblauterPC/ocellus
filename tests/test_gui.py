@@ -758,3 +758,67 @@ def test_files_are_utf8_whatever_the_system_encoding(window, tmp_path, monkeypat
     (tmp_path / 'bom.xyz').write_bytes('\ufeff1\nÅ\nHe 0 0 0\n'.encode())
     window.load_path(tmp_path / 'bom.xyz')
     assert [a.label for a in window.molecule.atoms] == ['He']
+
+
+# ------------------------------------------------------------- grouped atoms
+def click(canvas, atom, modifier=None, to=None):
+    """Click on an atom, or drag it by ``to`` px."""
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    from PySide6.QtCore import QPoint, Qt
+    modifier = modifier or Qt.NoModifier
+    (at,), _ = canvas.project(canvas.molecule.positions[atom])
+    start = QPoint(round(at[0]), round(at[1]))
+    qt_test.mousePress(canvas, Qt.LeftButton, modifier, start)
+    end = start if to is None else start + QPoint(*to)
+    if to is not None:
+        qt_test.mouseMove(canvas, end)
+    qt_test.mouseRelease(canvas, Qt.LeftButton, modifier, end)
+
+
+@pytest.fixture
+def grouped_ethane(window):
+    """Seen along y, no atom hidden; the CH3 group 0, 2, 4, 6 moves as one."""
+    window.load_preset('Ethane, staggered (D3d)')
+    window.canvas.view_rotation = pg.rotation([1, 0, 0], -np.pi / 2) @ pg.rotation([0, 0, 1], 0.3)
+    window.canvas.fit()
+    window.canvas.set_tool('move')
+    window.molecule.group_atoms([0, 2, 4, 6])
+    return window
+
+
+def test_grouped_atoms_can_be_measured(grouped_ethane):
+    """Clicks select single atoms, so a distance is a distance; it can be kept."""
+    from PySide6.QtCore import Qt
+    canvas, molecule = grouped_ethane.canvas, grouped_ethane.molecule
+    click(canvas, 0)
+    assert canvas.selection == [0]
+    click(canvas, 1, Qt.ShiftModifier)
+    assert canvas.selection == [0, 1]
+    coordinate, value = molecule.measurement(canvas.selection)
+    assert coordinate.kind == 'distance' and value == pytest.approx(1.531)    # 2·0.7655
+    grouped_ethane.panel._add_constraint()
+    assert molecule.constraints == [(0, 1)]
+
+
+def test_dragging_one_atom_moves_its_group(grouped_ethane):
+    canvas, molecule = grouped_ethane.canvas, grouped_ethane.molecule
+    before = molecule.positions
+    click(canvas, 2, to=(60, 20))
+    shift = molecule.positions - before
+    group = [0, 2, 4, 6]
+    assert np.linalg.norm(shift[0]) > 0.1 and np.allclose(shift[group], shift[0])
+    assert np.allclose(np.delete(shift, group, axis=0), 0)
+    assert canvas.selection == [2]
+    assert not canvas.grab().isNull()                       # the rings of the group paint
+
+
+def test_z_matrix_export(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    window.load_preset('CH3D (C3v ⊂ Td)')
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName',
+                        lambda *a, **k: (str(tmp_path / 'm.gzmt'), ''))
+    window.export()
+    lines = (tmp_path / 'm.gzmt').read_text().splitlines()
+    assert [line.split()[0] for line in lines] == ['C', 'H', 'H', 'H', 'H']
+    assert [len(line.split()) for line in lines] == [1, 3, 5, 7, 7]
+    assert 'without the isotopes' in window.statusBar().currentMessage()

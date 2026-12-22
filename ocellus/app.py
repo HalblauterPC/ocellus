@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from .canvas import Canvas
 from .elements import Atom
 from .figure import save_figure
-from .io import read_file, read_qray, read_xyz, scan_block, write_xyz
+from .io import read_file, read_qray, read_xyz, scan_block, write_xyz, write_zmatrix
 from .molecule import Molecule
 from .panel import Panel
 from .presets import PRESETS
@@ -59,6 +59,7 @@ VIEW_TOGGLES = {   # canvas.show key: (menu text, shortcut)
 EXPORT_FILTERS = {   # file dialog filter: format
     'Qray geometry block (*.inp *.in *.txt)': 'qray',
     'xyz, all atoms (*.xyz)': 'xyz',
+    'Z-matrix for Gaussian and ORCA (*.gzmt)': 'gzmt',
 }
 FIGURE_FILTERS = {'SVG figure (*.svg)': '.svg', 'PDF figure (*.pdf)': '.pdf',
                   'PNG image, 3× (*.png)': '.png', 'JPG image, 3× (*.jpg *.jpeg)': '.jpg'}
@@ -266,7 +267,7 @@ class MainWindow(QMainWindow):
     def _export_button(self):
         button = QToolButton(text='Export ▾', popupMode=QToolButton.InstantPopup)
         menu = QMenu(button)
-        self._menu_action(menu, 'Export…  (Qray block or xyz)', self.export, 'Ctrl+E')
+        self._menu_action(menu, 'Export…  (Qray block, xyz or Z-matrix)', self.export, 'Ctrl+E')
         self._menu_action(menu, 'Scan: reference + direction (along)…',
                           lambda: self.save_scan('along'))
         self._menu_action(menu, 'Scan: reference + end point (towards)…',
@@ -310,11 +311,11 @@ class MainWindow(QMainWindow):
 
     def atom_menu(self, atom, where):
         """Right click on an atom: arrows, group, fix.  Group and fix act on the
-        selection if the atom is in it, else on the atom (and its group)."""
+        selection if the atom is in it, else on the atom; both with their groups."""
         molecule, canvas = self.molecule, self.canvas
         if atom not in canvas.selection:
-            canvas.set_selection(molecule.with_groups([atom]))
-        chosen = list(canvas.selection)
+            canvas.set_selection([atom])
+        chosen = molecule.with_groups(canvas.selection)
         menu = QMenu(self)
         menu.addAction('Move along x, y, z (arrows)', lambda: canvas.show_arrows(atom))
         menu.addSeparator()
@@ -418,15 +419,27 @@ class MainWindow(QMainWindow):
         if not path:
             return
         path = Path(path)
-        kind = 'xyz' if path.suffix.lower() == '.xyz' else EXPORT_FILTERS.get(chosen, 'qray')
+        by_suffix = {'.xyz': 'xyz', '.gzmt': 'gzmt'}
+        kind = by_suffix.get(path.suffix.lower()) or EXPORT_FILTERS.get(chosen, 'qray')
+        note = ''
         if kind == 'xyz':
             path = path.with_suffix('.xyz')
             group = self.molecule.analysis().description_group
             path.write_text(write_xyz(self.molecule.atoms, f'description group {group}'),
                             encoding='utf-8')
+        elif kind == 'gzmt':
+            path = path.with_suffix('.gzmt')
+            try:
+                text = write_zmatrix(self.molecule.atoms, self.molecule.bonds())
+            except ValueError as ex:
+                self.statusBar().showMessage(f'Z-matrix: {ex}', 8000)
+                return
+            path.write_text(text, encoding='utf-8')
+            if any(a.isotope for a in self.molecule.atoms):
+                note = ' (without the isotopes)'
         else:
             path.write_text(self.panel.qray_block.toPlainText(), encoding='utf-8')
-        self.statusBar().showMessage(f'wrote {path.name}', 4000)
+        self.statusBar().showMessage(f'wrote {path.name}{note}', 4000)
 
     def export_figure(self):
         """The view as a figure, cropped; the extension picks SVG, PDF, PNG or JPG."""

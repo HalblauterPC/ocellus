@@ -2,8 +2,9 @@
 import numpy as np
 import pytest
 
+from ocellus import presets
 from ocellus.elements import Atom, format_label, parse_label
-from ocellus.io import InputError, read_qray, read_xyz, write_qray, write_xyz
+from ocellus.io import InputError, read_qray, read_xyz, write_qray, write_xyz, write_zmatrix
 from ocellus.molecule import Molecule
 
 
@@ -146,3 +147,35 @@ def test_xyz_rejects_impossible_numbers():
             read_xyz(f'2\n\nH 0 0 0\nH 0 0 {bad}\n')
     with pytest.raises(InputError, match='line 1'):
         read_xyz('-1\n\nH 0 0 0\nH 0 0 0.74\n')
+
+
+# ------------------------------------------------------------------ Z-matrix
+LINEAR = [Atom(e, None, [0, 0, z]) for e, z in
+          (('H', -1.66), ('C', -0.60), ('C', 0.60), ('H', 1.66), ('F', 4.0))]
+CHIRAL = [Atom(e, None, x) for e, x in (
+    ('C', [0, 0, 0]), ('H', [0.63, 0.63, 0.63]), ('F', [-0.79, -0.79, 0.79]),
+    ('Cl', [-1.02, 1.02, -1.02]), ('Br', [1.12, -1.12, -1.12]))]
+
+
+@pytest.mark.parametrize('atoms', [f() for f in presets.PRESETS.values()] + [LINEAR, CHIRAL])
+def test_pyscf_rebuilds_the_molecule_from_its_z_matrix(atoms):
+    """Same distances, and the same handedness (signed volumes of four atoms)."""
+    gto = pytest.importorskip('pyscf.gto')
+    m = Molecule()
+    m.set_atoms(atoms)
+    built = gto.mole.from_zmatrix(write_zmatrix(m.atoms, m.bonds()))
+    built = [(e, x) for e, x in built if not e.upper().startswith(('X', 'GHOST'))]
+    assert [e for e, _ in built] == [a.element for a in atoms]
+    x, y = m.positions, np.array([p for _, p in built])
+    assert np.allclose(np.linalg.norm(x[:, None] - x, axis=2),
+                       np.linalg.norm(y[:, None] - y, axis=2), atol=1e-4)
+    for k in range(len(x) - 3):
+        volumes = [np.linalg.det(p[k + 1:k + 4] - p[k]) for p in (x, y)]
+        assert volumes[0] == pytest.approx(volumes[1], abs=1e-3)
+
+
+def test_z_matrix_has_no_straight_angles_and_no_ghosts():
+    for line in write_zmatrix(LINEAR).splitlines():
+        assert len(line.split()) < 5 or 0 < float(line.split()[4]) < 179
+    with pytest.raises(ValueError, match='ghost'):
+        write_zmatrix([Atom('H', ghost=True)])

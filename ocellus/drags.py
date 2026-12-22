@@ -91,46 +91,55 @@ class DrawAtom(Drag):
             canvas.set_selection([index])
 
 
-class MoveAtoms(Drag):
-    """Move the selection, led by the atom under the cursor.  Ctrl keeps that
-    atom on its symmetry element; Alt keeps the orbit in its irrep (displacing)."""
+class MoveSelection(Drag):
+    """Move the selection and the groups it belongs to, led by one atom."""
     edits = True
 
     def __init__(self, canvas, x, y, leader):
         super().__init__(canvas, x, y)
-        molecule = canvas.molecule
-        self.start = molecule.atoms[leader].position.copy()
+        self.start = canvas.molecule.atoms[leader].position.copy()
+        atoms = canvas.molecule.with_groups([leader, *canvas.selection])
+        self.grabbed = canvas.molecule.grab(atoms)
+        order = [i for i, *_ in (*self.grabbed.free, *self.grabbed.held)]
+        self.selected = [order.index(i) for i in canvas.selection]      # places in ``moved``
+        self.leader = order.index(leader)
+        self.moved = order
+
+    def shift(self, delta, in_irrep=None):
+        molecule = self.canvas.molecule
+        self.moved = molecule.move_grabbed(self.grabbed, delta, live=True, in_irrep=in_irrep)
+        self.canvas.selection = list(dict.fromkeys(self.moved[k] for k in self.selected))
+
+    def release(self, x, y, dragged, modifiers):
+        if dragged:
+            canvas = self.canvas
+            canvas.selection = canvas.molecule.merge_moved(self.moved, canvas.selection)
+            canvas.molecule.changed()
+            canvas.selectionChanged.emit(canvas.selection)
+
+
+class MoveAtoms(MoveSelection):
+    """Follow the cursor.  Ctrl keeps the atom under it on its symmetry element;
+    Alt keeps the orbit in its irrep (displacing)."""
+
+    def __init__(self, canvas, x, y, leader):
+        super().__init__(canvas, x, y, leader)
         self.depth = canvas.depth_of(self.start)
-        self.constraint = molecule.element_constraint(leader)
-        self.grabbed = molecule.grab([leader] + [i for i in canvas.selection if i != leader])
+        self.constraint = canvas.molecule.element_constraint(leader)
 
     def move(self, x, y, modifiers):
         target = self.canvas.unproject(x, y, self.depth)
         if modifiers & Qt.ControlModifier:
             target = self.constraint(target)
-        self.canvas.selection = self.canvas.molecule.move_grabbed(
-            self.grabbed, target - self.start, live=True,
-            in_irrep=True if modifiers & Qt.AltModifier else None)
-
-    def release(self, x, y, dragged, modifiers):
-        if dragged:
-            canvas = self.canvas
-            canvas.selection = canvas.molecule.merge_moved(canvas.selection)
-            canvas.molecule.changed()
-            canvas.selectionChanged.emit(canvas.selection)
+        self.shift(target - self.start, in_irrep=True if modifiers & Qt.AltModifier else None)
 
 
-class MoveAlongAxis(Drag):
-    """Move the selection by an arrow of the atom ``arrows_on``, along x, y or z."""
-    edits = True
+class MoveAlongAxis(MoveSelection):
+    """Follow an arrow of the atom ``arrows_on``, along x, y or z."""
 
     def __init__(self, canvas, x, y, axis):
-        super().__init__(canvas, x, y)
-        leader = canvas.arrows_on
+        super().__init__(canvas, x, y, canvas.arrows_on)
         self.axis = np.eye(3)[axis]
-        self.start = canvas.molecule.atoms[leader].position.copy()
-        self.grabbed = canvas.molecule.grab([leader]
-                                            + [i for i in canvas.selection if i != leader])
 
     def move(self, x, y, modifiers):
         canvas = self.canvas
@@ -138,10 +147,5 @@ class MoveAlongAxis(Drag):
         per_angstrom = tip - origin             # px
         distance = ((np.array([x, y]) - self.press) @ per_angstrom
                     / max(per_angstrom @ per_angstrom, 1e-9))
-        moved = canvas.molecule.move_grabbed(self.grabbed, distance * self.axis, live=True)
-        canvas.selection, canvas.arrows_on = moved, moved[0]
-
-    def release(self, x, y, dragged, modifiers):
-        if dragged:
-            self.canvas.molecule.changed()
-            self.canvas.selectionChanged.emit(self.canvas.selection)
+        self.shift(distance * self.axis)
+        canvas.arrows_on = self.moved[self.leader]

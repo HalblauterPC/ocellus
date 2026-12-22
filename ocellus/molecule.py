@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from itertools import combinations
 from typing import NamedTuple
 
 import numpy as np
@@ -242,12 +243,13 @@ class Molecule:
                 best = (d, i)
         return None if best is None else best[1]
 
-    def merge_moved(self, indices):
+    def merge_moved(self, indices, selected=None):
         """Free build mode, after a drag: a moved atom closer than SNAP to another
-        atom with the same label merges into it.  Returns the moved atoms'
-        indices afterwards (merged ones as their partner)."""
+        atom with the same label merges into it.  Returns the indices of
+        ``selected`` (default: all moved) afterwards, merged ones as their partner."""
+        selected = indices if selected is None else selected
         if self.locked_group or self.displacing:
-            return list(indices)
+            return list(selected)
         moved = set(indices)
         merged = {}
         for i in indices:
@@ -255,11 +257,11 @@ class Molecule:
             if twin is not None:
                 merged[i] = twin
         if not merged:
-            return list(indices)
+            return list(selected)
         self.delete(merged)          # one undo step after the drag's own
         keep = [k for k in range(len(self.atoms) + len(merged)) if k not in merged]
         new_index = {old: new for new, old in enumerate(keep)}
-        return list(dict.fromkeys(new_index[merged.get(i, i)] for i in indices))
+        return list(dict.fromkeys(new_index[merged.get(i, i)] for i in selected))
 
     def move_atom(self, i, position, live=False, on_element=False, in_irrep=None):
         """Move atom i (in locked mode: its orbit; in displacement mode as the
@@ -799,24 +801,29 @@ class Molecule:
         Lock on (build: locked; displacing: irrep lock): the last atom moves
         with its orbit along the totally symmetric displacements, so the group
         stays, and the closest reachable value is taken.  Lock off: only the
-        last atom moves; the group drops as far as needed.  Returns None, or a
-        note for the status bar."""
+        last atom moves; the group drops as far as needed.  Atoms grouped with the
+        last one move along rigidly.  Returns None, or a note for the status bar."""
         coordinate, _ = self.measurement(indices)
         target = internals.Target(coordinate, coordinate.from_display(value))
         result = self.analysis()
         last = coordinate.atoms[-1]
-        if self.is_fixed(last):
+        movers = self.with_groups([last])
+        if any(self.is_fixed(i) for i in movers):
             return f'{self.atoms[last].label}{last + 1} is fixed: select a free atom last'
+        if set(coordinate.atoms) <= set(movers):
+            return 'these atoms are in one group, which moves as one: ungroup them first'
+        rigid = [internals.Target(q, q.value(self.positions), exact=True)
+                 for q in map(internals.Internal, combinations(movers, 2))]
         lock = self.irrep_lock if self.displacing else bool(self.locked_group)
         if lock and result.perms is not None:
             group = result.description_group
             basis = internals.symmetric_basis(group, result.operations, result.perms,
-                                              result.orbit, [result.orbit[last]])
+                                              result.orbit,
+                                              sorted({result.orbit[i] for i in movers}))
         else:
             group = None
-            basis = np.zeros((3 * len(self.atoms), 3))
-            basis[3 * last:3 * last + 3] = np.eye(3)
-        solution = internals.solve(self.positions, basis, [target])
+            basis = np.eye(3 * len(self.atoms))[:, [3 * i + k for i in movers for k in range(3)]]
+        solution = internals.solve(self.positions, basis, [target, *rigid])
         if np.allclose(solution.positions, self.positions, rtol=0, atol=1e-12):
             if solution.converged:
                 return None
