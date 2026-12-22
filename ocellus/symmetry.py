@@ -38,7 +38,7 @@ class AtomMatcher:
         counts = np.bincount(ids)
         self.probe = np.where(ids == np.argmin(counts))[0][:4]
 
-    def _nearest(self, rows, matrix):
+    def nearest(self, rows, matrix):
         """For the given atoms: index of the nearest equal atom after ``matrix``, and distance."""
         moved = self.positions[rows] @ matrix.T
         dist = np.linalg.norm(moved[:, None] - self.positions[None], axis=2)
@@ -48,11 +48,21 @@ class AtomMatcher:
 
     def permutation(self, matrix, tol=None):
         """perm[i] = image of atom i, or None if ``matrix`` is no symmetry."""
-        nearest, dist = self._nearest(slice(None), matrix)
+        nearest, dist = self.nearest(slice(None), matrix)
         return nearest if dist.max() <= (self.tol if tol is None else tol) else None
 
+    def probe_distances(self, matrices):
+        """Per matrix, how far it takes the worst probe atom from an equal one."""
+        moved = self.positions[self.probe] @ np.swapaxes(matrices, 1, 2)
+        worst = np.zeros(len(matrices))
+        for k in range(len(self.probe)):
+            equal = self.positions[self.same_label[self.probe[k]]]
+            dist = np.linalg.norm(moved[:, k, None] - equal, axis=2)
+            worst = np.maximum(worst, dist.min(1))
+        return worst
+
     def is_symmetry(self, matrix):
-        if self._nearest(self.probe, matrix)[1].max() > self.tol:
+        if self.nearest(self.probe, matrix)[1].max() > self.tol:
             return False
         return self.permutation(matrix) is not None
 
@@ -66,85 +76,103 @@ def is_linear(positions, tol):
     return np.linalg.norm(off_axis, axis=1).max() < tol
 
 
-def _candidate_directions(positions, ids, tol):
-    """Directions that may carry an axis or a plane normal: atoms, sums,
-    differences and cross products of equal atoms, and the principal axes."""
-    raw = [p for p in positions if np.linalg.norm(p) > tol]
-    for i in range(len(positions)):
-        for j in range(i + 1, len(positions)):
-            if ids[i] != ids[j]:
-                continue
-            a, b = positions[i], positions[j]
-            if np.linalg.norm(a + b) > tol:
-                raw.append(a + b)
-            raw.append(a - b)
-            cross = np.cross(a, b)
-            if np.linalg.norm(cross) > tol * max(1.0, np.linalg.norm(a)):
-                raw.append(cross)
-    raw += list(np.linalg.eigh(positions.T @ positions)[1].T)
-    kept = np.zeros((0, 3))
-    for r in raw:
-        norm = np.linalg.norm(r)
-        if norm > 1e-8 and (not len(kept) or np.abs(kept @ (r / norm)).max() <= 0.9995):
-            kept = np.vstack([kept, r / norm])
-    return kept
+def _candidate_operations(positions, same_label, tol):
+    """Orthogonal matrices that may be symmetries of centred, non-linear positions.
+
+    An operation keeps every atom's label and distance from the centre, and it
+    is fixed, up to a reflection, by the images of two atoms.  So two atoms with
+    few possible images give all operations, without a search over directions."""
+    radius = np.linalg.norm(positions, axis=1)
+    images = same_label & (np.abs(radius[:, None] - radius) <= tol)     # row i: where i can go
+    count = images.sum(1)
+    # noise turns the operation least if the two span a large triangle with the centre
+    dots = positions @ positions.T
+    area = np.sqrt(np.maximum(np.outer(radius, radius) ** 2 - dots ** 2, 0))
+    cost = np.where(area >= area.max() / 2, np.outer(count, count), np.inf)
+    a, b = np.unravel_index(np.argmin(cost), cost.shape)
+    if radius[a] < radius[b]:
+        a, b = b, a                     # the outer atom sets the first axis
+    i, j = np.where(np.outer(images[a], images[b]))
+    apart = np.linalg.norm(positions[i] - positions[j], axis=1)
+    keep = np.abs(apart - np.linalg.norm(positions[a] - positions[b])) <= 2 * tol
+    keep &= area[i, j] > 1e-6
+    start = _triangle_frames(positions[[a]], positions[[b]])[0]
+    end = _triangle_frames(positions[i[keep]], positions[j[keep]]).transpose(0, 2, 1)
+    return np.concatenate([end @ start, end @ np.diag([1, 1, -1.]) @ start])
+
+
+def _triangle_frames(p, q):
+    """For each pair of rows: axes (as rows) along p, in the plane of p and q, and normal to it."""
+    x = p / np.linalg.norm(p, axis=1)[:, None]
+    z = np.cross(p, q)
+    z /= np.linalg.norm(z, axis=1)[:, None]
+    return np.stack([x, np.cross(z, x), z], axis=1)
 
 
 def detect_operations(positions, labels, tol=0.1):
     """Symmetry operations of centred, non-linear positions (a closed group)."""
     positions = np.asarray(positions, float)
     matcher = AtomMatcher(positions, labels, tol)
-    found = [np.eye(3)]
-    if matcher.is_symmetry(pg.INVERSION):
-        found.append(pg.INVERSION)
-    for d in _candidate_directions(positions, label_ids(labels), tol):
-        if matcher.is_symmetry(pg.reflection(d)):
-            found.append(pg.reflection(d))
-        for n in range(pg.MAX_AXIS_ORDER, 1, -1):          # highest Cn only
-            if matcher.is_symmetry(pg.proper_rotation(d, n)):
-                found.append(pg.proper_rotation(d, n))
-                break
-        for n in (12, 10, 8, 6, 4):                         # highest Sn only
-            if n <= 2 * pg.MAX_AXIS_ORDER and matcher.is_symmetry(pg.improper_rotation(d, n)):
-                found.append(pg.improper_rotation(d, n))
-                break
-    elements = {}       # (permutation, proper): distinct, bijective only
-    for g in found:
-        p = matcher.permutation(g, 1.5 * tol)
-        if p is not None and len(set(p.tolist())) == len(p):
-            elements.setdefault((tuple(p.tolist()), bool(np.linalg.det(g) > 0)), None)
-    elements = list(elements)
+    candidates = _candidate_operations(positions, matcher.same_label, tol)
+    # aligned on two noisy atoms only, a symmetry can miss the others by a few tol
+    candidates = candidates[matcher.probe_distances(candidates) <= 6 * tol]
+    found = {}          # signed permutation -> how far it misses
+    for g in candidates:
+        proper = np.linalg.det(g) > 0
+        for _ in range(3):              # refine the matrix on all atoms
+            nearest, _ = matcher.nearest(slice(None), g)
+            g = _procrustes(positions, positions[nearest], proper)
+        nearest, distance = matcher.nearest(slice(None), g)
+        if distance.max() <= tol and len(np.unique(nearest)) == len(nearest):
+            element = _signed_permutation(nearest, proper)
+            if _element_order(element) <= (1 if proper else 2) * pg.MAX_AXIS_ORDER:
+                found[element.tobytes()] = (distance.max(), element)
+    elements = [e for _, e in sorted(found.values(), key=lambda f: f[0])]
     group = exact_group(positions, elements, 1.5 * tol)
     if group is None:   # some operations don't fit together: add them one by one
-        kept, closed = elements[:1], set(_close_elements(elements[:1]))
-        for e in elements[1:]:
-            if e not in closed and exact_group(positions, kept + [e], 1.5 * tol) is not None:
+        kept, closed = [], set()
+        for e in elements:
+            if (e.tobytes() not in closed
+                    and exact_group(positions, kept + [e], 1.5 * tol) is not None):
                 kept.append(e)
-                closed = set(_close_elements(kept))
+                closed = {c.tobytes() for c in _close_elements(kept)}
         group = exact_group(positions, kept, 1.5 * tol)
     return group
 
 
+def _signed_permutation(perm, proper):
+    """An operation as one integer array: the atom permutation followed by two
+    entries that an improper operation swaps.  The product g h is g[h]."""
+    n = len(perm)
+    return np.append(perm, [n, n + 1] if proper else [n + 1, n])
+
+
+def _element_order(element):
+    identity, power, order = np.arange(len(element)), element, 1
+    while not np.array_equal(power, identity):
+        power, order = power[element], order + 1
+        if order > 2 * pg.MAX_AXIS_ORDER:
+            break
+    return order
+
+
 def _close_elements(elements, limit=240):
-    """Close (permutation, proper) pairs under composition: exact, no drift.
-    g x_i = x_p(i), so the product g h has the permutation p_g[p_h]."""
-    group = {(tuple(range(len(elements[0][0]))), True)}
-    group |= {(tuple(int(i) for i in p), bool(proper)) for p, proper in elements}
-    if len(group) > limit:
-        return None
-    frontier = list(group)
+    """Close signed permutations under composition: exact, no drift.  Returns
+    them as rows, the identity first, or None above ``limit``."""
+    generators = np.array(elements)
+    frontier = [np.arange(generators.shape[1])]
+    group = {frontier[0].tobytes(): frontier[0]}
     while frontier:
-        new = []
-        for p, a in frontier:
-            for q, b in list(group):
-                for product in ((tuple(p[i] for i in q), a == b), (tuple(q[i] for i in p), a == b)):
-                    if product not in group:
-                        group.add(product)
-                        new.append(product)
-                        if len(group) > limit:      # wrong permutations: a huge group
-                            return None
-        frontier = new
-    return sorted(group, key=lambda e: (e[0] != tuple(range(len(e[0]))), not e[1]))
+        products = np.array(frontier)[:, generators].reshape(-1, generators.shape[1])
+        frontier = []
+        for product in products:
+            key = product.tobytes()
+            if key not in group:
+                group[key] = product
+                frontier.append(product)
+        if len(group) > limit:      # wrong permutations: a huge group
+            return None
+    return np.array(list(group.values()))
 
 
 def _procrustes(x, y, proper):
@@ -157,22 +185,21 @@ def _procrustes(x, y, proper):
 
 
 def exact_group(positions, elements, tol, sweeps=4):
-    """Exact operations of noisy, centred, non-linear positions, from atom
-    permutations with their properness (elements: [(perm, proper)]).  The
-    permutations are closed into a group combinatorially; each gets the
-    orthogonal matrix that fits it best (Procrustes) on the symmetrized
-    positions, which a few sweeps make exactly symmetric.  None if the group
-    is too large or an operation moves an atom more than ``tol``."""
-    if not elements:
+    """Exact operations of noisy, centred, non-linear positions from signed
+    permutations, or None if their group is too large or an operation misses an
+    atom by more than ``tol``.  Each gets the orthogonal matrix that fits it
+    best on the symmetrized positions, exactly symmetric after a few sweeps."""
+    if not len(elements):
         return np.eye(3)[None]
     closed = _close_elements(elements)
     if closed is None:
         return None
     positions = np.asarray(positions, float)
-    perms = np.array([p for p, _ in closed])
+    n = len(positions)
+    perms, proper = closed[:, :n], closed[:, n] == n
     x = positions
     for _ in range(sweeps):
-        ops = np.array([_procrustes(x, x[list(p)], proper) for p, proper in closed])
+        ops = np.array([_procrustes(x, x[p], sign) for p, sign in zip(perms, proper)])
         x = symmetrize(positions, perms, ops)
     for g, p in zip(ops, perms):
         if np.linalg.norm(positions @ g.T - positions[p], axis=1).max() > tol:
@@ -205,32 +232,36 @@ def detect_group(positions, labels, tol):
     return ('D∞h' if centrosymmetric else 'C∞v'), ops
 
 
+def linear_frames(positions):
+    """Standard frames that cover the finite subgroups of a lone atom (any frame)
+    or a linear molecule: the axis along z (Cn, Cnv, Dnh, ...) and along x (a C2
+    perpendicular to it, a plane containing it)."""
+    if len(positions) < 2:
+        return [np.eye(3)]
+    axis = pg.sign_normalized(np.linalg.svd(positions)[2][0])
+    other = pg.unit(np.cross(axis, pg.X_AXIS if abs(axis[0]) < 0.9 else pg.Y_AXIS))
+    return [np.array([other, np.cross(axis, other), axis]),
+            np.array([axis, other, np.cross(axis, other)])]
+
+
 def fit_group(positions, labels, name, tol):
-    """Fit group ``name`` exactly to centred positions that are only roughly
-    symmetric.  Frames are built from candidate directions (z along one, x
-    along a perpendicular one); a frame fits if the group's generators map
-    every atom within ``tol`` of an equal one.  Returns (operations, perms) of
-    the fitting frame that moves the atoms least, or None."""
+    """Fit group ``name`` exactly to centred positions that have it within
+    ``tol``.  Returns (operations, perms) of the frame that moves the atoms
+    least, or None."""
     positions = np.asarray(positions, float)
-    generators = pg.standard_generators(name)
-    standard = pg.standard_operations(name)
-    matcher = AtomMatcher(positions, labels, tol)
-    directions = _candidate_directions(positions, label_ids(labels), tol)
+    if is_linear(positions, tol):
+        frames = linear_frames(positions)
+    else:
+        frames = pg.find_frames(detect_operations(positions, labels, tol), name)
     best = None
-    for z in directions:
-        perpendicular = [d for d in directions if abs(np.dot(d, z)) < 0.25]
-        for x in perpendicular or [np.cross(z, pg.X_AXIS if abs(z[0]) < 0.9 else pg.Y_AXIS)]:
-            x = pg.unit(x - np.dot(x, z) * z)
-            frame = np.array([x, np.cross(z, x), z])
-            if not all(matcher.is_symmetry(frame.T @ g @ frame) for g in generators):
-                continue
-            ops = np.array([frame.T @ g @ frame for g in standard])
-            perms = permutations(positions, labels, ops, tol)
-            if perms is None:
-                continue
-            moved = np.abs(symmetrize(positions, perms, ops) - positions).max()
-            if best is None or moved < best[0]:
-                best = (moved, ops, perms)
+    for frame in frames:
+        ops = frame.T @ pg.standard_operations(name) @ frame
+        perms = permutations(positions, labels, ops, 1.5 * tol)
+        if perms is None:
+            continue
+        moved = np.abs(symmetrize(positions, perms, ops) - positions).max()
+        if best is None or moved < best[0]:
+            best = (moved, ops, perms)
     return None if best is None else best[1:]
 
 
@@ -256,10 +287,7 @@ def orbits(perms):
 def symmetrize(positions, perms, operations):
     """Group average: the nearest exactly symmetric positions."""
     positions = np.asarray(positions, float)
-    total = np.zeros_like(positions)
-    for g, p in zip(operations, perms):
-        total += positions[p] @ g      # row form of g⁻¹ x_p(i) = gᵀ x_p(i)
-    return total / len(operations)
+    return np.mean(positions[perms] @ operations, axis=0)   # row form of gᵀ x_p(i)
 
 
 def project_to_site(position, operations, snap):

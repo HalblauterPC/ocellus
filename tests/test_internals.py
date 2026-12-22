@@ -117,10 +117,10 @@ def test_unlocked_only_the_last_atom_moves():
     m = Molecule()
     m.set_atoms(presets.water())
     before = m.positions
-    assert m.set_measurement([0, 2], 1.1) is None
+    assert m.set_measurement([0, 2], 1.2) is None
     moved = np.linalg.norm(m.positions - before, axis=1) > 1e-12
     assert list(moved) == [False, False, True]
-    assert Internal((0, 2)).value(m.positions) == pytest.approx(1.1, abs=1e-9)
+    assert Internal((0, 2)).value(m.positions) == pytest.approx(1.2, abs=1e-9)
     assert m.analysis().description_group == 'Cs'
 
 

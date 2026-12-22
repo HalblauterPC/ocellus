@@ -152,10 +152,12 @@ def close_group(generators, tol=1e-3, limit=240):
             ops.append(np.asarray(g, float))
     i = 0
     while i < len(ops):
+        known = np.array(ops)
+        products = ops[i] @ known
+        deviation = np.abs(products[:, None] - known).max(axis=(2, 3)).min(1)
         new = []
-        for b in list(ops):
-            product = ops[i] @ b
-            if index_of(ops + new, product, tol) < 0:
+        for product in products[deviation >= tol]:
+            if index_of(new, product, tol) < 0:
                 new.append(product)
         ops.extend(new)
         if len(ops) > limit:
@@ -331,14 +333,18 @@ def find_frames(operations, name, first=False, max_frames=12):
         return []
     directions = element_directions(operations)
     frames = []
+    about_z = generators[0]         # every group's first generator needs only z
     for z in directions:            # z along an element, x along a perpendicular one
+        helper = unit(np.cross(z, X_AXIS if abs(z[0]) < 0.9 else Y_AXIS))
+        frame = np.array([helper, np.cross(z, helper), z])
+        if not _contains(operations, frame.T @ about_z @ frame):
+            continue
         x_candidates = []
         for d in directions:
             if abs(np.dot(d, z)) < 0.02:
                 x_candidates += [d, np.cross(z, d)]
         if not x_candidates:
-            helper = X_AXIS if abs(z[0]) < 0.9 else Y_AXIS
-            x_candidates = [np.cross(z, helper)]
+            x_candidates = [helper]
         for x in x_candidates:
             x = unit(x - np.dot(x, z) * z)
             frame = np.array([x, np.cross(z, x), z])
@@ -352,6 +358,15 @@ def find_frames(operations, name, first=False, max_frames=12):
     return frames
 
 
+@cache
+def subgroups(name):
+    """The groups of group_names() that fit into group ``name``, largest first."""
+    operations = standard_operations(name)
+    return tuple(sub for sub in group_names()
+                 if len(operations) % len(standard_operations(sub)) == 0
+                 and find_frames(operations, sub, first=True))
+
+
 # -------------------------------------------------------- character tables
 @dataclass
 class Irrep:
@@ -361,13 +376,10 @@ class Irrep:
 
 
 def _multiplication_table(operations):
+    """table[a, b]: index of a·b, the operation with the largest overlap tr(gᵀ a b)."""
     n = len(operations)
-    table = np.zeros((n, n), int)
-    for a in range(n):
-        products = operations[a] @ operations
-        for b in range(n):
-            table[a, b] = index_of(operations, products[b], 1e-4)
-    return table
+    products = operations[:, None] @ operations[None]
+    return (products.reshape(-1, 9) @ operations.reshape(n, 9).T).argmax(1).reshape(n, n)
 
 
 @cache

@@ -14,6 +14,7 @@ import pytest
 
 from ocellus import pointgroups as pg
 from ocellus import presets
+from ocellus.analysis import analyze
 from ocellus.elements import Atom
 from ocellus.io import read_qray, write_qray
 from ocellus.molecule import Molecule
@@ -206,3 +207,42 @@ def test_export_reproduces_the_molecule(name):
     again = Molecule()
     again.set_atoms(geo.atoms, locked_group=geo.group)
     assert fingerprint(again.atoms) == fingerprint(original)
+
+
+# ------------------------------------------------- detection by construction
+def molecule_in(group, n_unique, rng):
+    """Random unique atoms in general positions, expanded by the group's operations,
+    then rotated: the images are at least 0.9 Å apart."""
+    ops = pg.standard_operations(group)
+    size = (n_unique * len(ops) * 9.0) ** (1 / 3)
+    out = np.zeros((0, 3))
+    labels = []
+    while len(labels) < n_unique * len(ops):
+        images = ops @ rng.uniform(-size / 2, size / 2, 3)
+        everything = np.vstack([out, images])
+        apart = np.linalg.norm(everything[:, None] - images, axis=2)
+        if (apart < 0.9).sum() > len(images):       # more than each with itself
+            continue
+        out = everything
+        labels += [('C', 'H', 'N')[len(labels) // len(ops) % 3]] * len(ops)
+    turn = pg.rotation(rng.normal(size=3), 1.1)
+    return [Atom(e, None, turn @ x) for e, x in zip(labels, out)]
+
+
+@pytest.mark.parametrize('group', pg.group_names())
+def test_detects_the_group_a_molecule_was_built_in(group):
+    rng = np.random.default_rng(5)
+    built = molecule_in(group, 6 if len(pg.standard_operations(group)) < 40 else 3, rng)
+    for noise in (0.0, 0.005):
+        noisy = [a.moved_to(a.position + rng.normal(0, noise, 3)) for a in built]
+        assert analyze(noisy, 0.1).description_group == group
+
+
+def test_the_tolerance_is_the_miss_of_the_best_exact_operation():
+    """Water with one O-H bond stretched: a search over 3 million C2 axes gives a
+    smallest worst miss of 0.054 Å at 1.05 Å and 0.141 Å at 1.2 Å."""
+    for length, group in ((1.05, 'C2v'), (1.2, 'Cs')):
+        water = presets.water()
+        o, h = water[0].position, water[2].position
+        water[2].position = o + length * pg.unit(h - o)
+        assert analyze(water, 0.1).description_group == group

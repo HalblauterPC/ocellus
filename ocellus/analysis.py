@@ -110,9 +110,7 @@ def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_in
         choices = list(fitting)
         default = pg.name_group(highest_ops)
     else:   # every standard group that fits into the highest one
-        choices = [name for name in pg.group_names()
-                   if len(highest_ops) % len(pg.standard_operations(name)) == 0
-                   and pg.find_frames(highest_ops, name, first=True)]
+        choices = list(pg.subgroups(highest))
         default = highest
     result.group_choices = choices or ['C1']
     for name in (chosen_group, default, result.group_choices[0]):
@@ -132,17 +130,9 @@ def _choose_group_and_frame(result, centred, labels, tol, chosen_group, frame_in
 
 
 def _fitting_frames_infinite(centred, labels, tol):
-    """{group: frames} for a lone atom (any frame) or a linear molecule, whose
-    groups are the finite subgroups of D∞h or C∞v.  Two frames cover them: the
-    axis along z (Cn, Cnv, Dnh, ...) and along x (a C2 perpendicular to it, a
-    plane containing it)."""
-    if len(centred) < 2:
-        frames = [np.eye(3)]
-    else:
-        axis = pg.sign_normalized(np.linalg.svd(centred)[2][0])
-        other = pg.unit(np.cross(axis, pg.X_AXIS if abs(axis[0]) < 0.9 else pg.Y_AXIS))
-        frames = [np.array([other, np.cross(axis, other), axis]),
-                  np.array([axis, other, np.cross(axis, other)])]
+    """{group: frames} for a lone atom or a linear molecule, whose groups are the
+    finite subgroups of D∞h or C∞v."""
+    frames = sym.linear_frames(centred)
     matcher = sym.AtomMatcher(centred, labels, tol)
     fitting = {}
     for name in pg.group_names():
