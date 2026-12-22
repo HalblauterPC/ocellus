@@ -124,6 +124,33 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Straight:
+    """a-b-c on a line: the unit vectors from b to a and c cancel.  Their sum has
+    the length 2 cos(θ/2), close to π - θ in radians, and is smooth at its goal,
+    where the angle itself has a kink that stalls the solver."""
+    atoms: tuple[int, int, int]
+    weight: float = 1.0
+    exact = False
+
+    def _arms(self, positions):
+        a, b, c = positions[list(self.atoms)]
+        return [(v / r, r) for v in (a - b, c - b) for r in [max(np.linalg.norm(v), 1e-9)]]
+
+    def error(self, positions):
+        """Weighted residual, a vector."""
+        (e1, _), (e2, _) = self._arms(positions)
+        return np.sqrt(self.weight) * (e1 + e2)
+
+    def row(self, positions):
+        """Weighted gradients of its three components, (3, 3n)."""
+        a, b, c = self.atoms
+        d1, d2 = ((np.eye(3) - np.outer(e, e)) / r for e, r in self._arms(positions))
+        rows = np.zeros((3, *positions.shape))
+        rows[:, a], rows[:, c], rows[:, b] = d1, d2, -d1 - d2
+        return np.sqrt(self.weight) * rows.reshape(3, positions.size)
+
+
+@dataclass(frozen=True)
 class Contacts:
     """Pairs of atoms pushed apart to at least ``minimum`` Å; farther apart they
     do nothing.  Most of the many pairs are, so only the others get a row."""
@@ -199,17 +226,20 @@ def _step(jacobian, r, n_exact):
 
 
 def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
-          tol=1e-12, max_steps=100):
+          tol=1e-12, max_steps=100, gain=0.0, longest=np.inf):
     """Meet the targets and contacts in weighted least squares, moving only along the
     columns of ``basis``.  Gauss-Newton with minimum-norm steps (so the
     geometry moves as little as needed) and step halving when the error grows.
     Exact targets are met first; the others are fitted in the room they leave.
-    Stops when a step moves no coordinate by more than ``settled`` (Å)."""
+    Stops when a step moves no coordinate by more than ``settled`` (Å) or lowers
+    the error by less than the fraction ``gain``; no step moves a coordinate by
+    more than ``longest`` (Å), as the gradients hold only for short ones."""
     x = np.asarray(positions, float).copy()
     shape = x.shape
 
     def errors(y):
-        return np.concatenate([[t.error(y) for t in targets], contacts.errors(y)])
+        return np.concatenate([*(np.atleast_1d(t.error(y)) for t in targets),
+                               contacts.errors(y)])
 
     targets = sorted(targets, key=lambda t: not t.exact)
     n_exact = sum(t.exact for t in targets)
@@ -228,8 +258,9 @@ def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
         step = _step(jacobian, r, n_exact)
         move = (basis @ step).reshape(shape)
         before = cost(r)
-        scale = 1.0
-        while scale > 1e-4:
+        full = min(1.0, longest / max(np.abs(move).max(), 1e-12))
+        scale = full
+        while scale > 1e-4 * full:
             y = x + scale * move
             ry = errors(y)
             if cost(ry) < before:
@@ -238,6 +269,6 @@ def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
             scale /= 2
         else:
             break
-        if scale * np.abs(move).max() < settled:        # converged (maybe to a compromise)
+        if scale * np.abs(move).max() < settled or cost(r) > (1 - gain) * before:
             break
     return Solution(x, converged=np.abs(r).max(initial=0) < 1e-6)

@@ -103,14 +103,15 @@ def valence_electrons(element):
 TETRAHEDRAL_DEGREES = 109.4712206      # arccos(-1/3)
 
 
-def ideal_angle(element, neighbours):
+def ideal_angle(element, neighbours, on_lone_pairs=0):
     """Ideal angle (degrees) between two bonds of a main-group atom with
     ``neighbours`` bonded atoms, from its steric number (bonds + lone pairs;
     lone pairs = min(valence - 4, valence - bonds), at least 0): 2 → 180°,
     3 → 120°, 4 → tetrahedral.  None for metals, for steric numbers above 4
-    and for fewer than two bonds."""
+    and for fewer than two bonds.  ``on_lone_pairs``: hydrogen bonds it accepts,
+    which count as partners but take the place of a lone pair."""
     valence = valence_electrons(element)
-    if valence is None or neighbours < 2:
+    if valence is None or neighbours + on_lone_pairs < 2:
         return None
     lone_pairs = max(0, min(valence - 4, valence - neighbours))
     if period_and_group(element)[0] == 2:                      # octet: H3O+, NH4+

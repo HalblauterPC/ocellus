@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from ocellus import chemistry, presets
+from ocellus import pointgroups as pg
 from ocellus.elements import Atom
 from ocellus.internals import Internal, Target, solve
 from ocellus.molecule import Molecule
@@ -245,3 +246,69 @@ def test_ghosts_have_no_bonds():
     m = Molecule()
     m.set_atoms([Atom('O', None, [0, 0, 0], ghost=True), *presets.water_dimer()[1:]])
     assert m.bonds() == [(3, 4), (3, 5)] and m.weak_bonds() == []
+
+
+# -------------------------------------------------- hydrogen bonds under Relax
+H_BOND = 0.97 + 0.71 * np.log10(20)         # Pauling's rule for bond order 0.05: 1.894 Å
+
+
+@pytest.mark.parametrize('shift, angle, axis', [
+    ([0, 0, 0], 0, (0, 1, 0)), ([0, 0, 1.0], 0, (0, 1, 0)), ([0, 0, -0.5], 0, (0, 1, 0)),
+    ([1.5, 0, 0], 0, (0, 1, 0)), ([0, 1.0, 0.3], 0, (0, 1, 0)),
+    ([0, 0, 0.5], 180, (0, 1, 0)), ([0.5, 0.8, 0.4], 130, (1, 2, 3))])
+def test_relax_restores_a_moved_water_dimer(shift, angle, axis):
+    """However the second water was moved and turned: one hydrogen bond, straight
+    at H, tetrahedral at the acceptor with its two own H."""
+    atoms = presets.water_dimer()
+    turn, centre = pg.rotation(axis, np.radians(angle)), atoms[3].position.copy()
+    for a in atoms[3:]:
+        a.position = turn @ (a.position - centre) + centre + shift
+    m = relaxed(atoms)
+    (pair,), x = m.weak_bonds(), m.positions
+    h, a = pair if m.atoms[pair[0]].element == 'H' else pair[::-1]
+    donor, = m.neighbours(h)
+    assert Internal((h, a)).value(x) == pytest.approx(H_BOND, abs=0.01)
+    assert Internal((donor, a)).value(x) == pytest.approx(0.97 + H_BOND, abs=0.01)
+    own = m.neighbours(a)
+    angles = [Internal((p, a, q)).value(x) for p, q in ((h, own[0]), (h, own[1]), own)]
+    assert np.degrees(angles) == pytest.approx([TETRAHEDRAL] * 3, abs=1)
+    assert m.relax() == 0
+
+
+def test_carbonyl_accepts_at_120_degrees():
+    """H2C=O...H-OH: two lone pairs in the plane, so C=O...H is 120°."""
+    atoms = [Atom('C'), Atom('O', None, [0, 0, 1.21]), Atom('H', None, [0.94, 0, -0.54]),
+             Atom('H', None, [-0.94, 0, -0.54]), Atom('H', None, [1.4, 0, 2.6]),
+             Atom('O', None, [2.0, 0, 3.35]), Atom('H', None, [2.9, 0, 3.0])]
+    m = relaxed(atoms)
+    assert m.weak_bonds() == [(1, 4)]
+    angle = Internal((0, 1, 4)).value(m.positions)
+    assert np.degrees(angle) == pytest.approx(120, abs=1)
+
+
+def test_no_hydrogen_bond_within_a_small_ring_or_from_far():
+    """The O-H of glycol would close a ring of five; 5 Å is out of reach."""
+    e = ['O', 'C', 'C', 'O', 'H']
+    x = np.array([[0, 0, 0], [1.4, 0, 0], [2.0, 1.4, 0], [1.0, 2.3, 0], [0.2, 0.95, 0]], float)
+    neighbours = {0: [1, 4], 1: [0, 2], 2: [1, 3], 3: [2], 4: [0]}
+    assert chemistry.hydrogen_bonds(e, x, neighbours, 1.3, 90)
+    assert chemistry._partners_to_relax(e, x, neighbours) == []
+    atoms = presets.water_dimer()
+    for a in atoms[3:]:
+        a.position = a.position + [0, 0, 3.05]
+    assert relaxed(atoms).weak_bonds() == []
+
+
+def test_a_disordered_water_cluster_keeps_its_molecules():
+    """Eight waters turned at random: hydrogen bonds that contradict each other
+    must not stretch the O-H bonds (0.97 Å)."""
+    rng, atoms = np.random.default_rng(1), []
+    for corner in np.ndindex(2, 2, 2):
+        turn = pg.rotation(rng.normal(size=3), rng.uniform(0, 3))
+        o = 3.0 * np.array(corner) + rng.normal(0, 0.1, 3)
+        atoms += [Atom('O', None, o)]
+        atoms += [Atom('H', None, o + turn @ [s * 0.76, 0.59, 0]) for s in (1, -1)]
+    m = relaxed(atoms)
+    assert m.bonds() == [(3 * k, 3 * k + h) for k in range(8) for h in (1, 2)]
+    lengths = [Internal(p).value(m.positions) for p in m.bonds()]
+    assert lengths == pytest.approx([0.97] * 16, abs=0.06) and len(m.weak_bonds()) >= 6

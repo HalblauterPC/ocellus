@@ -722,7 +722,8 @@ class Molecule:
             return 0.0
         x = self.positions
         ghosts = [i for i, a in enumerate(self.atoms) if a.ghost]
-        targets, contacts = chemistry.relax_targets([a.element for a in self.atoms], x, ghosts)
+        targets, contacts, h_bonds = chemistry.relax_targets(
+            [a.element for a in self.atoms], x, ghosts)
         kept = [internals.Internal(c) for c in self.constraints if max(c) < len(self.atoms)]
         for g in self.groups:
             kept += [internals.Internal((i, j)) for k, i in enumerate(g) for j in g[k + 1:]
@@ -734,7 +735,11 @@ class Molecule:
         free = sorted(set(result.orbit) - held)
         basis = internals.symmetric_basis(result.description_group, result.operations,
                                           result.perms, result.orbit, free)
-        solution = internals.solve(x, basis, targets, contacts, settled=self.RELAXED / 10)
+        # whole molecules turn to form hydrogen bonds, and in a cluster their targets
+        # contradict each other: short steps, and none for little gain
+        limits = {'gain': 0.01, 'longest': 0.2} if h_bonds else {}
+        solution = internals.solve(x, basis, targets, contacts, settled=self.RELAXED / 10,
+                                   **limits)
         moved = float(np.linalg.norm(solution.positions - x, axis=1).max())
         if moved < self.RELAXED:
             return 0.0

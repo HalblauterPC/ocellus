@@ -8,7 +8,7 @@ import pytest
 from ocellus import presets
 from ocellus.analysis import analyze
 from ocellus.elements import Atom
-from ocellus.internals import Contacts, Internal, Target, solve, symmetric_basis
+from ocellus.internals import Contacts, Internal, Straight, Target, solve, symmetric_basis
 from ocellus.molecule import Molecule
 
 
@@ -301,3 +301,17 @@ def test_contact_gradients_by_finite_differences():
     numeric = np.array([(contacts.errors(x + step) - contacts.errors(x - step)) / (2 * h)
                         for step in h * np.eye(15).reshape(15, 5, 3)]).T
     assert np.allclose(contacts.rows(x), numeric, atol=1e-7)
+
+
+def test_straight_target_gradient_and_goal():
+    """The gradient against central differences; zero error on a line."""
+    x = np.random.default_rng(4).normal(size=(4, 3))
+    target = Straight((0, 2, 3), 0.3)
+    numeric = np.zeros((3, 12))
+    for k in range(12):
+        step = np.zeros(12)
+        step[k] = 1e-6
+        numeric[:, k] = (target.error(x + step.reshape(4, 3))
+                         - target.error(x - step.reshape(4, 3))) / 2e-6
+    assert np.allclose(target.row(x), numeric, atol=1e-7)
+    assert np.allclose(target.error(np.outer([0, 5, 1, 3], [1, 2, 2])), 0)

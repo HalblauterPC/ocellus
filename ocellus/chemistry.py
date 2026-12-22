@@ -10,7 +10,7 @@ alternating single and double bonds become six equal ones).
 import numpy as np
 
 from .elements import covalent_radius, ideal_angle, period_and_group, valence_electrons
-from .internals import Contacts, Internal, Target
+from .internals import Contacts, Internal, Straight, Target
 
 BOND_RATIO = 1.3        # a bond is at most this times the sum of the covalent radii
                         # (benzene's meta C-C is 1.59)
@@ -21,10 +21,14 @@ SHARED = 1.05           # a proton is shared if its two distances differ by less
 VDW_RADIUS = {'H': 1.20, 'N': 1.55, 'O': 1.52, 'F': 1.47, 'S': 1.80, 'Cl': 1.75}
 H_BOND_RATIO = 0.9      # H...O up to 2.45 Å
 H_BOND_ANGLE = 120.0    # degrees at H
+RELAX_H_BOND_RATIO = 1.3        # Relax pulls H...O together from 3.5 Å
+RELAX_H_BOND_ANGLE = 90.0
+H_BOND_ORDER = 0.05     # Pauling's rule then gives H...O 1.89 Å, O...O 2.86 Å in water
 TIE = 1e-6              # pairs this close in ratio are taken together (symmetry)
 PAULING = 0.71          # Å: d(n) = d(1) - 0.71 log10(n) for bond order n
 CONTACT = 1.5           # atoms not bonded and with no common neighbour: ≥ this × d(1)
-WEIGHTS = {'bond': 1.0, 'angle': 0.3, 'planar': 0.1, 'contact': 1.0}
+WEIGHTS = {'bond': 1.0, 'angle': 0.3, 'planar': 0.1, 'contact': 1.0,
+           'h_bond': 0.1, 'h_angle': 0.03}
 
 
 def capacity(element):
@@ -153,35 +157,68 @@ def weak_bonds(elements, positions, pairs):
     if n < 2:
         return []
     x = np.asarray(positions, float)
-    dist, ratio = _ratios(elements, x)
+    _, ratio = _ratios(elements, x)
     neighbours = [set() for _ in range(n)]
     for i, j in pairs:
         neighbours[i].add(j)
         neighbours[j].add(i)
-    found = set()
-    acceptors = [a for a in range(n) if elements[a] in VDW_RADIUS and elements[a] != 'H'
-                 and len(neighbours[a]) <= capacity(elements[a])]
+    found = set(hydrogen_bonds(elements, x, neighbours, H_BOND_RATIO, H_BOND_ANGLE))
     for h in range(n):
-        if elements[h] != 'H':
-            continue
-        donors = [d for d in neighbours[h] if elements[d] in ('N', 'O', 'F')]
-        if len(neighbours[h]) == 2 and all(has_lone_pair(elements[d]) for d in neighbours[h]):
+        if (elements[h] == 'H' and len(neighbours[h]) == 2
+                and all(has_lone_pair(elements[d]) for d in neighbours[h])):
             found |= {(h, d) for d in neighbours[h]}                    # shared proton
-        elif len(neighbours[h]) == 1 and donors:
-            d = donors[0]
-            for a in acceptors:
-                reach = H_BOND_RATIO * (VDW_RADIUS['H'] + VDW_RADIUS[elements[a]])
-                if a == d or not 0 < dist[h, a] < reach:
-                    continue
-                cosine = (x[d] - x[h]) @ (x[a] - x[h]) / (dist[h, d] * dist[h, a])
-                if cosine < np.cos(np.radians(H_BOND_ANGLE)):
-                    found.add((h, a))
     for m in range(n):
         if is_ion_like(elements[m]):
             found |= {(m, a) for a in np.where(ratio[m] < BOND_RATIO)[0].tolist()
                       if has_lone_pair(elements[a]) and a not in neighbours[m]
                       and not neighbours[a] & neighbours[m]}
     return sorted({(min(p), max(p)) for p in found})
+
+
+def hydrogen_bonds(elements, x, neighbours, max_ratio, min_angle):
+    """Pairs (h, a) of D-H...A with D = N, O or F and an acceptor A that has a
+    lone pair to spare, with H...A below ``max_ratio`` times the van der Waals
+    radii and D-H...A above ``min_angle`` (degrees)."""
+    acceptors = [a for a, e in enumerate(elements) if e in VDW_RADIUS and e != 'H'
+                 and len(neighbours[a]) <= capacity(e)]
+    found = []
+    for h, element in enumerate(elements):
+        if element != 'H' or len(neighbours[h]) != 1:
+            continue
+        d, = neighbours[h]
+        if elements[d] not in ('N', 'O', 'F'):
+            continue
+        for a in acceptors:
+            u, v = x[d] - x[h], x[a] - x[h]
+            reach = max_ratio * (VDW_RADIUS['H'] + VDW_RADIUS[elements[a]])
+            if a != d and 0 < v @ v < reach ** 2 and u @ v < (
+                    np.cos(np.radians(min_angle)) * np.sqrt((u @ u) * (v @ v))):
+                found.append((h, a))
+    return found
+
+
+def _partners_to_relax(elements, x, neighbours):
+    """The hydrogen bonds Relax makes, found from further away than those drawn,
+    the shortest first: one per hydrogen, one between the same two heavy atoms
+    and one per lone pair of the acceptor (all that tie), and none that closes a
+    ring of five or fewer atoms."""
+    near = []
+    for h, a in hydrogen_bonds(elements, x, neighbours, RELAX_H_BOND_RATIO, RELAX_H_BOND_ANGLE):
+        d, = neighbours[h]
+        close = {d}
+        for _ in range(3):
+            close |= {k for i in close for k in neighbours[i]}
+        if a not in close:
+            near.append(((0, np.linalg.norm(x[a] - x[h])), h, a, frozenset((d, a))))
+    chosen, used = [], set()
+    free = [min(3, (valence_electrons(e) or 0) - 4) for e in elements]     # lone pairs
+    for tied in _ties(sorted(near, key=lambda t: t[0])):
+        taken = [t for t in tied if not used & {t[0], t[2]} and free[t[1]] > 0]
+        chosen += [(h, a) for h, a, _ in taken]
+        used |= {k for h, _, pair in taken for k in (h, pair)}
+        for _, a, _ in taken:
+            free[a] -= 1
+    return chosen
 
 
 def _use(room, elements, i, j):
@@ -227,11 +264,18 @@ def bond_length(a, b, order=1):
     return covalent_radius(a) + covalent_radius(b) - PAULING * np.log10(order)
 
 
+def _angle_target(atoms, degrees, weight):
+    if degrees == 180.0:
+        return Straight(atoms, weight)
+    return Target(Internal(atoms), np.radians(degrees), weight)
+
+
 def relax_targets(elements, positions, ghosts=()):
     """Targets for Relax: bond lengths, ideal angles at main-group atoms,
-    planarity across double bonds between trigonal atoms; and contacts between
+    planarity across double bonds between trigonal atoms; hydrogen bonds,
+    straight at H and on a lone pair of the acceptor; and contacts between
     atoms that are not bonded (nor by a weak bond) and share no neighbour.
-    Returns (targets, contacts)."""
+    Returns (targets, contacts, hydrogen bonds)."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
     sub = bonds([elements[i] for i in real], x[real], join_lone=True)
@@ -252,8 +296,7 @@ def relax_targets(elements, positions, ghosts=()):
             continue
         for k, a in enumerate(ns):
             for c in ns[k + 1:]:
-                targets.append(Target(Internal((a, b, c)), np.radians(ideal[b]),
-                                      WEIGHTS['angle']))
+                targets.append(_angle_target((a, b, c), ideal[b], WEIGHTS['angle']))
     for b, c in pairs:              # planar double bonds: dihedrals to 0 or 180°
         if orders[(b, c)] != 2 or ideal[b] != 120.0 or ideal[c] != 120.0:
             continue
@@ -264,15 +307,31 @@ def relax_targets(elements, positions, ghosts=()):
                 dihedral = Internal((a, b, c, d))
                 flat = 0.0 if abs(dihedral.value(x)) < np.pi / 2 else np.pi
                 targets.append(Target(dihedral, flat, WEIGHTS['planar']))
+    h_bonds = _partners_to_relax(elements, x, {i: neighbours.get(i, []) for i in range(len(x))})
+    accepted = {}
+    for h, a in h_bonds:
+        d, = neighbours[h]
+        targets.append(Target(Internal((h, a)), bond_length('H', elements[a], H_BOND_ORDER),
+                              WEIGHTS['h_bond']))
+        targets.append(_angle_target((d, h, a), 180.0, WEIGHTS['h_angle']))
+        accepted.setdefault(a, []).append(h)
+    for a, hs in accepted.items():
+        angle = ideal_angle(elements[a], len(main[a]), len(hs))
+        if angle is None:
+            continue
+        for k, h in enumerate(hs):
+            for c in main[a] + hs[k + 1:]:
+                targets.append(_angle_target((h, a, c), angle, WEIGHTS['h_angle']))
     apart = np.zeros((len(elements), len(elements)), bool)
     apart[np.ix_(real, real)] = True
     for b, ns in neighbours.items():
         apart[b, ns] = apart[ns, b] = False
         apart[np.ix_(ns, ns)] = False
-    for i, j in weak_bonds([elements[i] for i in real], x[real], sub):
-        apart[real[i], real[j]] = apart[real[j], real[i]] = False
+    weak = weak_bonds([elements[i] for i in real], x[real], sub)
+    for i, j in [(real[i], real[j]) for i, j in weak] + h_bonds:
+        apart[i, j] = apart[j, i] = False
     i, j = np.where(np.triu(apart, 1))
     radius = np.array([covalent_radius(e) for e in elements])
     contacts = Contacts(np.stack([i, j], axis=1), CONTACT * (radius[i] + radius[j]),
                         WEIGHTS['contact'])
-    return targets, contacts
+    return targets, contacts, h_bonds
