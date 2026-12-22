@@ -41,6 +41,7 @@ class Molecule:
     CENTRE_SNAP = 0.4   # Å: atoms this close to the centre snap onto it (a sphere)
     UNDO_DEPTH = 200
     BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
+    RELAXED = 1e-3      # Å: a geometry this close to its relaxed form counts as relaxed
     DISPLACEMENT_TOL = 1e-4     # Å: detection tolerance against an exact reference
 
     def __init__(self):
@@ -734,25 +735,26 @@ class Molecule:
         if result.perms is None or not self.atoms:
             return 0.0
         x = self.positions
-        targets, _ = chemistry.relax_targets([a.element for a in self.atoms], x,
-                                             [i for i, a in enumerate(self.atoms) if a.ghost])
+        ghosts = [i for i, a in enumerate(self.atoms) if a.ghost]
+        targets, contacts = chemistry.relax_targets([a.element for a in self.atoms], x, ghosts)
         kept = [internals.Internal(c) for c in self.constraints if max(c) < len(self.atoms)]
         for g in self.groups:
             kept += [internals.Internal((i, j)) for k, i in enumerate(g) for j in g[k + 1:]
                      if max(i, j) < len(self.atoms)]
         targets += [internals.Target(q, q.value(x), exact=True) for q in kept]
-        if not targets:
+        if not targets and not len(contacts.pairs):
             return 0.0
         held = {result.orbit[i] for i in self.fixed if i < len(self.atoms)}
         free = sorted(set(result.orbit) - held)
         basis = internals.symmetric_basis(result.description_group, result.operations,
                                           result.perms, result.orbit, free)
-        solution = internals.solve(x, basis, targets)
+        solution = internals.solve(x, basis, targets, contacts, settled=self.RELAXED / 10)
         moved = float(np.linalg.norm(solution.positions - x, axis=1).max())
-        if moved > 1e-9:
-            self.push_undo()
-            self._set_positions(solution.positions)
-            self.changed()
+        if moved < self.RELAXED:
+            return 0.0
+        self.push_undo()
+        self._set_positions(solution.positions)
+        self.changed()
         return moved
 
     # ------------------------------------------------------------------ sites

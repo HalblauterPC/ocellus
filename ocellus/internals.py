@@ -112,19 +112,51 @@ class Target:
     coordinate: Internal
     value: float            # Å or radians
     weight: float = 1.0
-    at_least: bool = False  # one-sided: only a value below ``value`` counts (a repulsion)
     exact: bool = False     # met first; the others move only where it leaves room
 
     def error(self, positions):
         """Weighted residual."""
         d = self.coordinate.difference(self.coordinate.value(positions), self.value)
-        return np.sqrt(self.weight) * (min(d, 0.0) if self.at_least else d)
+        return np.sqrt(self.weight) * d
 
     def row(self, positions):
-        """Weighted gradient of the residual, flattened (zero while inactive)."""
-        if self.at_least and self.coordinate.value(positions) >= self.value:
-            return np.zeros(np.size(positions))
+        """Weighted gradient of the residual, flattened."""
         return np.sqrt(self.weight) * self.coordinate.gradient(positions).ravel()
+
+
+@dataclass(frozen=True)
+class Contacts:
+    """Pairs of atoms pushed apart to at least ``minimum`` Å; farther apart they
+    do nothing.  Most of the many pairs are, so only the others get a row."""
+    pairs: np.ndarray       # (m, 2) atom indices
+    minimum: np.ndarray     # (m,) Å
+    weight: float = 1.0
+
+    def _too_close(self, positions):
+        i, j = self.pairs.T
+        vector = positions[i] - positions[j]
+        distance = np.linalg.norm(vector, axis=1)
+        close = np.where(distance < self.minimum)[0]
+        return close, vector[close], distance[close]
+
+    def errors(self, positions):
+        """Weighted residuals of the pairs that are too close."""
+        close, _, distance = self._too_close(positions)
+        return np.sqrt(self.weight) * (distance - self.minimum[close])
+
+    def rows(self, positions):
+        """Weighted gradients of ``errors``, flattened per pair."""
+        close, vector, distance = self._too_close(positions)
+        gradient = (np.sqrt(self.weight) * vector
+                    / np.where(distance > 0, distance, 1.0)[:, None])
+        rows = np.zeros((len(close), *positions.shape))
+        k = np.arange(len(close))
+        rows[k, self.pairs[close, 0]] = gradient
+        rows[k, self.pairs[close, 1]] = -gradient
+        return rows.reshape(len(close), positions.size)
+
+
+NO_CONTACTS = Contacts(np.zeros((0, 2), int), np.zeros(0))
 
 
 def symmetric_basis(group, operations, perms, orbit, free_orbits):
@@ -147,58 +179,59 @@ def symmetric_basis(group, operations, perms, orbit, free_orbits):
 @dataclass
 class Solution:
     positions: np.ndarray
-    residuals: list         # value - target per target (Å or radians)
     converged: bool
 
 
-def _step(jacobian, r, exact):
+def _step(jacobian, r, n_exact):
     """Gauss-Newton step: the minimum-norm step that meets the exact targets
-    (linearised), plus the least-squares step for the others in the null space
-    of the exact ones."""
-    if not exact.any():
+    (the first ``n_exact`` rows, linearised), plus the least-squares step for
+    the others in the null space of the exact ones."""
+    if not n_exact:
         return np.linalg.lstsq(jacobian, -r, rcond=1e-10)[0]
-    a, b = jacobian[exact], jacobian[~exact]
-    first = np.linalg.lstsq(a, -r[exact], rcond=1e-10)[0]
+    a, b = jacobian[:n_exact], jacobian[n_exact:]
+    first = np.linalg.lstsq(a, -r[:n_exact], rcond=1e-10)[0]
     _, sv, vt = np.linalg.svd(a)
     rank = int((sv > 1e-10 * max(sv.max(initial=0), 1)).sum())
     null = vt[rank:].T
     if b.shape[0] == 0 or null.shape[1] == 0:
         return first
-    rest = np.linalg.lstsq(b @ null, -(r[~exact] + b @ first), rcond=1e-10)[0]
+    rest = np.linalg.lstsq(b @ null, -(r[n_exact:] + b @ first), rcond=1e-10)[0]
     return first + null @ rest
 
 
-def solve(positions, basis, targets, tol=1e-12, max_steps=100):
-    """Meet the targets in weighted least squares, moving only along the
+def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
+          tol=1e-12, max_steps=100):
+    """Meet the targets and contacts in weighted least squares, moving only along the
     columns of ``basis``.  Gauss-Newton with minimum-norm steps (so the
     geometry moves as little as needed) and step halving when the error grows.
-    Exact targets are met first; the others are fitted in the room they leave."""
+    Exact targets are met first; the others are fitted in the room they leave.
+    Stops when a step moves no coordinate by more than ``settled`` (Å)."""
     x = np.asarray(positions, float).copy()
     shape = x.shape
 
     def errors(y):
-        return np.array([t.error(y) for t in targets])
+        return np.concatenate([[t.error(y) for t in targets], contacts.errors(y)])
 
-    exact = np.array([t.exact for t in targets], bool)
+    targets = sorted(targets, key=lambda t: not t.exact)
+    n_exact = sum(t.exact for t in targets)
     big = 1e8                       # exact targets dominate the step halving
 
     def cost(r):
-        return big * (r[exact] @ r[exact]) + r[~exact] @ r[~exact]
+        return big * (r[:n_exact] @ r[:n_exact]) + r[n_exact:] @ r[n_exact:]
 
     r = errors(x)
     for _ in range(max_steps):
         if np.abs(r).max(initial=0) < tol or basis.shape[1] == 0:
             break
-        jacobian = np.array([t.row(x) for t in targets]) @ basis
+        jacobian = np.vstack([*(t.row(x) for t in targets), contacts.rows(x)]) @ basis
         if np.abs(jacobian).max() < 1e-12:
             break
-        step = _step(jacobian, r, exact)
-        if np.linalg.norm(basis @ step) < 1e-10:        # converged (a compromise)
-            break
+        step = _step(jacobian, r, n_exact)
+        move = (basis @ step).reshape(shape)
         before = cost(r)
         scale = 1.0
         while scale > 1e-4:
-            y = x + scale * (basis @ step).reshape(shape)
+            y = x + scale * move
             ry = errors(y)
             if cost(ry) < before:
                 x, r = y, ry
@@ -206,6 +239,6 @@ def solve(positions, basis, targets, tol=1e-12, max_steps=100):
             scale /= 2
         else:
             break
-    residuals = [t.error(x) / np.sqrt(t.weight) for t in targets]
-    converged = all(abs(t.error(x)) < 1e-6 for t in targets)
-    return Solution(x, residuals, converged)
+        if scale * np.abs(move).max() < settled:        # converged (maybe to a compromise)
+            break
+    return Solution(x, converged=np.abs(r).max(initial=0) < 1e-6)

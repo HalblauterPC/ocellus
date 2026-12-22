@@ -10,7 +10,7 @@ alternating single and double bonds become six equal ones).
 import numpy as np
 
 from .elements import covalent_radius, ideal_angle, period_and_group, valence_electrons
-from .internals import Internal, Target
+from .internals import Contacts, Internal, Target
 
 BOND_RATIO = 1.3        # a bond is at most this times the sum of the covalent radii
                         # (benzene's meta C-C is 1.59); an atom left without a bond
@@ -121,9 +121,9 @@ def bond_length(a, b, order=1):
 
 def relax_targets(elements, positions, ghosts=()):
     """Targets for Relax: bond lengths, ideal angles at main-group atoms,
-    planarity across double bonds between trigonal atoms, and a one-sided
-    push between atoms that are neither bonded nor share a neighbour.
-    Returns (targets, bonds)."""
+    planarity across double bonds between trigonal atoms; and contacts between
+    atoms that are neither bonded nor share a neighbour.
+    Returns (targets, contacts)."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
     sub = bonds([elements[i] for i in real], x[real])
@@ -156,11 +156,13 @@ def relax_targets(elements, positions, ghosts=()):
                 dihedral = Internal((a, b, c, d))
                 flat = 0.0 if abs(dihedral.value(x)) < np.pi / 2 else np.pi
                 targets.append(Target(dihedral, flat, WEIGHTS['planar']))
-    near = set(pairs) | {(a, c) for ns in neighbours.values() for a in ns for c in ns}
-    for k, i in enumerate(real):
-        for j in real[k + 1:]:
-            if (i, j) not in near:
-                targets.append(Target(Internal((i, j)),
-                                      CONTACT * bond_length(elements[i], elements[j]),
-                                      WEIGHTS['contact'], at_least=True))
-    return targets, pairs
+    apart = np.zeros((len(elements), len(elements)), bool)
+    apart[np.ix_(real, real)] = True
+    for b, ns in neighbours.items():
+        apart[b, ns] = apart[ns, b] = False
+        apart[np.ix_(ns, ns)] = False
+    i, j = np.where(np.triu(apart, 1))
+    radius = np.array([covalent_radius(e) for e in elements])
+    contacts = Contacts(np.stack([i, j], axis=1), CONTACT * (radius[i] + radius[j]),
+                        WEIGHTS['contact'])
+    return targets, contacts

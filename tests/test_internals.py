@@ -8,7 +8,7 @@ import pytest
 from ocellus import presets
 from ocellus.analysis import analyze
 from ocellus.elements import Atom
-from ocellus.internals import Internal, Target, solve, symmetric_basis
+from ocellus.internals import Contacts, Internal, Target, solve, symmetric_basis
 from ocellus.molecule import Molecule
 
 
@@ -281,3 +281,23 @@ def test_forcing_a_group_drops_constraints_of_atoms_that_go():
     m.add_constraint((3, 4))                    # two images of C: gone in C1
     m.force_group('C1')
     assert m.constraints == []
+
+
+def test_contacts_push_only_what_is_too_close():
+    """Three atoms on a line at 0, 1 and 4 Å, at least 2 Å apart: the first two
+    share the missing 1 Å equally; the third is far enough and stays."""
+    x = np.array([[0, 0, 0], [1.0, 0, 0], [4.0, 0, 0]])
+    contacts = Contacts(np.array([[0, 1], [0, 2], [1, 2]]), np.full(3, 2.0))
+    assert contacts.errors(x) == pytest.approx([-1.0])
+    y = solve(x, np.eye(9), [], contacts).positions
+    assert np.allclose(y, [[-0.5, 0, 0], [1.5, 0, 0], [4.0, 0, 0]])
+
+
+def test_contact_gradients_by_finite_differences():
+    x = np.random.default_rng(2).normal(size=(5, 3))
+    pairs = np.array([(i, j) for i in range(5) for j in range(i + 1, 5)])
+    contacts = Contacts(pairs, np.full(10, 20.0), weight=0.7)       # all too close
+    h = 1e-6
+    numeric = np.array([(contacts.errors(x + step) - contacts.errors(x - step)) / (2 * h)
+                        for step in h * np.eye(15).reshape(15, 5, 3)]).T
+    assert np.allclose(contacts.rows(x), numeric, atol=1e-7)
