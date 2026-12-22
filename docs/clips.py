@@ -1,6 +1,6 @@
 """The README clips, made by driving the real window without a display:
 
-    .venv/bin/python docs/clips.py
+    .venv/bin/python docs/clips.py [ferrocene] [stretch]
 
 (offscreen, on a 1920 x 1200 screen so menus open where they would, with fresh
 settings).
@@ -243,20 +243,29 @@ def ferrocene(app):
 
 
 def stretch(app):
-    """Water, Displace with the lock, B2 for the H orbit: the asymmetric stretch."""
+    """Ferrocene, Displace with the lock, A2u for the H orbit: the asymmetric C-H stretch
+    (one ring's hydrogens move out, the other's in)."""
     window = MainWindow()
     window.resize(*SIZE)
     window.show()
     film = Film(app, window)
     canvas, molecule = window.canvas, window.molecule
     window.new_molecule()
-    film.say('The asymmetric stretch of water', 10)
+    film.say('The asymmetric C–H stretch of ferrocene', 10)
     examples = next(b for b in window.findChildren(QToolButton) if b.text().startswith('Examples'))
     film.open_menu(examples, examples.menu())
-    film.hover_action(examples.menu(), 'Water', hold=6)
+    film.hover_action(examples.menu(), 'Ferrocene', hold=6)
     film.close_popups()
-    window.load_preset('Water (C2v)')
-    canvas.view_rotation = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], float)   # the yz plane
+    window.load_preset('Ferrocene, staggered (D5d)')
+    x = molecule.positions
+    h = next(i for i, a in enumerate(molecule.atoms) if a.element == 'H' and x[i][2] > 0)
+    c = min((i for i, a in enumerate(molecule.atoms) if a.element == 'C'),
+            key=lambda i: np.linalg.norm(x[i] - x[h]))
+    # the C-H bond to drag points right in the screen plane; seen from 15° above the rings
+    right = (x[h] - x[c]) / np.linalg.norm(x[h] - x[c])
+    z, tilt = np.array([0.0, 0.0, 1.0]), np.pi / 12
+    towards = np.cos(tilt) * np.cross(right, z) + np.sin(tilt) * z
+    canvas.view_rotation = np.array([right, np.cross(towards, right), towards])
     canvas.fit()
     film.shoot(6)
     film.to_widget(toolbar_widget(window, window.displace_action))
@@ -271,15 +280,12 @@ def stretch(app):
                 if molecule.atoms[i].element == 'H' and window.panel._items[i].parent() is None)
     box = tree.itemWidget(item, tree.columnCount() - 1)
     film.caption = 'Γ ▾: the irreps the hydrogens can move in'
-    film.pick_in_box(box, 'B2')
-    film.say('B2 for the hydrogens', 6)
-    h = next(i for i, a in enumerate(molecule.atoms) if a.element == 'H')
-    o = next(i for i, a in enumerate(molecule.atoms) if a.element == 'O')
-    x = molecule.positions
-    start = x[h]
-    end = start + 0.35 * (x[h] - x[o]) / np.linalg.norm(x[h] - x[o])
+    film.pick_in_box(box, 'A2u')
+    film.say('A2u: the two rings move oppositely', 6)
+    start = molecule.positions[h]
+    end = start + 0.17 * right     # the C-H sticks stay
     (s0, s1), _ = canvas.project(np.array([start, end]))
-    film.caption = 'Drag one H out along its bond: the other comes in (C2v → Cs)'
+    film.caption = 'Drag one H out: its ring follows, the other ring comes in'
     film.drag_canvas(s0, s1, steps=20)
     film.say(f'{molecule.analysis().description_group}: the scan export writes the '
              'reference and this direction', 30)
@@ -295,8 +301,9 @@ def main():
     os.environ['QT_QPA_PLATFORM'] = f'offscreen:configfile={scratch / "screen.json"}'
     os.environ['XDG_CONFIG_HOME'] = str(scratch)          # fresh settings
     app = QApplication(sys.argv)
-    ferrocene(app)
-    stretch(app)
+    clips = {'ferrocene': ferrocene, 'stretch': stretch}
+    for name in sys.argv[1:] or clips:
+        clips[name](app)
 
 
 if __name__ == '__main__':

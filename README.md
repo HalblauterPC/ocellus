@@ -26,10 +26,88 @@ standard orientation (D66). `Claude/qray-conventions.md` lists them with their t
 - Per atom: its site group and the irreps its orbit spans. A collapsible character table
   shows the description group's classes, characters and functions.
 
-## Run
+## Install and run
+
+You don't need to know any programming: install Python, download Ocellus, and copy three
+commands. It takes about 1 GB of disk space, most of it for the window toolkit (Qt), and needs
+the internet only for the installation.
+
+### 1. Install Python (3.10 or newer)
+
+- **Windows**: get it from [python.org/downloads](https://www.python.org/downloads/) and run
+  the installer with its default settings.
+- **macOS**: the same page, the macOS installer.
+- **Linux**: Python is usually there already. On Debian and Ubuntu, also run
+  `sudo apt install python3-venv`.
+
+### 2. Download Ocellus
+
+On the GitHub page of this project, click the green **Code** button, then **Download ZIP**.
+Unpack the file (Windows: right click → *Extract All…*) and move the folder `ocellus-main` to
+where you want to keep it, for example into your documents. Ocellus is installed inside this
+folder: if you move or rename it later, repeat step 4.
+
+### 3. Open a terminal in that folder
+
+A terminal is a window in which you type commands. Open the folder in which you see the file
+`README.md`, then:
+
+- **Windows**: click into the address bar of the folder window, type `powershell` and press Enter.
+- **macOS**: open the app *Terminal*, type `cd` and a space, drag the folder into the terminal
+  window and press Enter.
+- **Linux**: right click into the folder → *Open Terminal Here* (the name varies).
+
+### 4. Install and start
+
+Copy the lines for your system one at a time, pressing Enter after each. The second one downloads
+a few hundred MB and can take several minutes; it is done when you can type again.
+
+Windows:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python -m pip install .
+.venv\Scripts\ocellus
+```
+
+macOS and Linux:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
+python3 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/ocellus
+```
+
+The last line opens the Ocellus window. Try **Examples ▾** in the toolbar for a first molecule,
+or **Open** for an `.xyz` file of your own.
+
+### Next time
+
+Only the last line is needed: open a terminal in the folder (step 3) and type
+`.venv\Scripts\ocellus` (Windows) or `.venv/bin/ocellus` (macOS, Linux). A file name after it
+opens that file: `.venv/bin/ocellus molecule.xyz`. On Windows you can also make a desktop shortcut
+to `ocellus.exe` in the folder `.venv\Scripts`.
+
+**Update**: download the ZIP again and repeat steps 2 to 4. **Uninstall**: delete the folder.
+
+### If something goes wrong
+
+| Message | What to do |
+|---|---|
+| `py` or `python3` is not found | Python is missing (step 1). Open a new terminal after installing it. |
+| `Directory '.' is not installable` | The terminal is in the wrong folder; it must be the one with `README.md` (step 3). |
+| `ensurepip is not available` (Linux) | `sudo apt install python3-venv`, then start step 4 again. |
+| `Could not load the Qt platform plugin "xcb"` (Linux) | `sudo apt install libxcb-cursor0` |
+
+Ocellus is developed and tested on Linux; Windows and macOS should work, but are not tested
+regularly.
+
+### For developers
+
+An editable installation with the test tools (PySCF, used by the tests, has no Windows version):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[test]' ruff
 .venv/bin/ocellus [file.xyz | input.inp]
 ```
 
@@ -41,11 +119,11 @@ Fe, one C and one H with Ctrl-clicks onto the centre and a mirror plane; the ima
 
 ![Ferrocene in a few clicks](docs/ferrocene.gif)
 
-**A displacement in one irrep.** In Displace mode with the lock on, choose B2 for the
-hydrogens and drag one: the other moves opposite, the asymmetric stretch (C2v → Cs). Export ▾
-writes it as a Qray scan.
+**A displacement in one irrep.** In Displace mode with the lock on, choose A2u for the
+hydrogens of ferrocene and drag one outwards: its ring follows and the hydrogens of the other
+ring move in, the asymmetric C–H stretch (D5d → C5v). Export ▾ writes it as a Qray scan.
 
-![The asymmetric stretch of water](docs/stretch.gif)
+![The asymmetric C–H stretch of ferrocene](docs/stretch.gif)
 
 The clips are made by driving the real window: `.venv/bin/python docs/clips.py`.
 
