@@ -183,3 +183,8 @@ constraints), `io` (xyz, Qray); the GUI: `theme`, `canvas`, `panel`, `app`.
 Tests: `pytest`. They check against PySCF's symmetry detection, origami's generators,
 textbook character tables, finite differences and values derived by hand. Lint: `ruff check`.
 Screenshots without a display: `QT_QPA_PLATFORM=offscreen python shot.py [file] [prefix]`.
+
+## Licence
+
+[Apache 2.0](LICENSE): use, change and share Ocellus freely, and pass on the credit in
+[NOTICE](NOTICE). If it helps your research, please cite it ([CITATION.cff](CITATION.cff)).

@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If you use Ocellus, please cite it.
+type: software
+title: "Ocellus: a symmetry-adapted molecule viewer"
+version: 0.1.0
+license: Apache-2.0
+authors:
+  - family-names: Albrecht
+    given-names: Paul A.
+    alias: halblauterpc
