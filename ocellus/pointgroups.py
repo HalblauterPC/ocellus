@@ -22,6 +22,7 @@ from math import acos, cos, pi, sin, sqrt
 import numpy as np
 
 PHI = (1 + sqrt(5)) / 2
+CUBIC = ('T', 'Td', 'Th', 'O', 'Oh', 'I', 'Ih')     # with the icosahedral groups
 MAX_AXIS_ORDER = 8          # highest n of Cn, Sn searched and offered
 INVERSION = -np.eye(3)
 X_AXIS, Y_AXIS, Z_AXIS = np.eye(3)
@@ -465,52 +466,57 @@ def _irrep_order(irrep):
 
 
 def _mulliken_labels(name, ops, irreps):
-    """Mulliken labels by the rules of origami D67, for (dimension, characters) pairs."""
+    """Mulliken labels of [(dimension, characters)]: A or B by the principal
+    operation, subscripts 1 and 2 by C2' or σv, g and u by i, ' and '' by σh."""
     def character(chars, matrix):
         return chars[index_of(ops, matrix, 1e-4)]
 
-    def contains(matrix):
-        return _contains(ops, matrix, 1e-4)
+    if name in CUBIC:
+        labels = _cubic_labels(name, character, irreps)
+    elif name in ('C1', 'Cs', 'Ci'):
+        labels = ['A'] * len(irreps)
+    else:
+        labels = _axial_labels(name, character, irreps)
+    sigma_h = reflection(Z_AXIS)
+    if _contains(ops, INVERSION, 1e-4):
+        parity = [('g' if character(chars, INVERSION) > 0 else 'u') for _, chars in irreps]
+    elif _contains(ops, sigma_h, 1e-4) and name not in CUBIC:
+        parity = [("'" if character(chars, sigma_h) > 0 else "''") for _, chars in irreps]
+    else:
+        parity = [''] * len(irreps)
+    return [label + p for label, p in zip(labels, parity)]
 
-    has_inversion = contains(INVERSION)
-    has_sigma_h = not has_inversion and contains(reflection(Z_AXIS))
+
+def _cubic_labels(name, character, irreps):
+    """A, E, T, G, H with the subscripts of A and T: by σd in Td, by C4 in O and
+    Oh, by C5 in I and Ih (there only T)."""
     letters = {1: 'A', 2: 'E', 3: 'T', 4: 'G', 5: 'H'}
+    labels = []
+    for dim, chars in irreps:
+        subscript = ''
+        if name == 'Td' and dim in (1, 3):
+            symmetric = character(chars, reflection((1, -1, 0))) > 0
+            subscript = '1' if symmetric == (dim == 1) else '2'
+        elif name in ('O', 'Oh') and dim in (1, 3):
+            subscript = '1' if character(chars, proper_rotation(Z_AXIS, 4)) > 0 else '2'
+        elif name in ('I', 'Ih') and dim == 3:
+            subscript = '1' if character(chars, proper_rotation((0, 1, PHI), 5)) > 0 else '2'
+        labels.append(letters[dim] + subscript)
+    return labels
 
-    def parity(chars):
-        if has_inversion:
-            return 'g' if character(chars, INVERSION) > 0 else 'u'
-        if has_sigma_h:
-            return "'" if character(chars, reflection(Z_AXIS)) > 0 else "''"
-        return ''
 
-    if name == 'C1':
-        return ['A'] * len(irreps)
-    if name in ('Cs', 'Ci'):
-        return ['A' + parity(chars) for _, chars in irreps]
-    if name in ('T', 'Td', 'Th', 'O', 'Oh', 'I', 'Ih'):
-        labels = []
-        for dim, chars in irreps:
-            subscript = ''
-            if name == 'Td' and dim in (1, 3):           # by σd
-                symmetric = character(chars, reflection((1, -1, 0))) > 0
-                subscript = '1' if symmetric == (dim == 1) else '2'
-            elif name in ('O', 'Oh') and dim in (1, 3):  # by C4
-                subscript = '1' if character(chars, proper_rotation(Z_AXIS, 4)) > 0 else '2'
-            elif name in ('I', 'Ih') and dim == 3:       # by C5
-                subscript = '1' if character(chars, proper_rotation((0, 1, PHI), 5)) > 0 else '2'
-            labels.append(letters[dim] + subscript + parity(chars))
-        return labels
+def _axial_labels(name, character, irreps):
     family, n, suffix = AXIAL_GROUP_RE.match(name).groups()
     n = int(n)
-    # principal operation P (of order N) that tells A from B and numbers E1, E2, ...
+    # the principal operation, of order N, tells A from B and numbers E1, E2, ...
     if family == 'S':
-        principal, period = ((improper_rotation(Z_AXIS, n), n) if not has_inversion
-                             else (proper_rotation(Z_AXIS, n // 2), n // 2))
+        principal, period = ((proper_rotation(Z_AXIS, n // 2), n // 2) if n % 4 == 2     # has i
+                             else (improper_rotation(Z_AXIS, n), n))
     elif family == 'D' and suffix == 'd' and n % 2 == 0:
         principal, period = improper_rotation(Z_AXIS, 2 * n), 2 * n
     else:
         principal, period = proper_rotation(Z_AXIS, n), n
-    # secondary element that gives subscripts 1 and 2: C2' (x) or σv (xz)
+    # the secondary one gives subscripts 1 and 2: C2' (x) or σv (xz)
     secondary = (proper_rotation(X_AXIS, 2) if family == 'D'
                  else reflection(Y_AXIS) if (family, suffix) == ('C', 'v') else None)
 
@@ -521,16 +527,16 @@ def _mulliken_labels(name, ops, irreps):
     labels = []
     for dim, chars in irreps:
         if dim >= 2:
-            label = 'E' + (str(e_index(chars)) if numbered else '')
+            labels.append('E' + (str(e_index(chars)) if numbered else ''))
         elif family == 'D' and n == 2 and suffix != 'd':     # D2, D2h: B1, B2, B3
             symmetric = [character(chars, proper_rotation(a, 2)) > 0
                          for a in (Z_AXIS, Y_AXIS, X_AXIS)]
-            label = 'A' if all(symmetric) else 'B' + str(symmetric.index(True) + 1)
+            labels.append('A' if all(symmetric) else f'B{symmetric.index(True) + 1}')
         else:
             label = 'A' if character(chars, principal) > 0 else 'B'
             if secondary is not None:
                 label += '1' if character(chars, secondary) > 0 else '2'
-        labels.append(label + parity(chars))
+            labels.append(label)
     return labels
 
 
@@ -552,9 +558,6 @@ def _is_merged_pair(irrep):
 
 
 # ------------------------------------------- character-table headers and functions
-CUBIC = ('T', 'Td', 'Th', 'O', 'Oh', 'I', 'Ih')
-
-
 @cache
 def labelled_classes(name):
     """[(header, operation indices)] in textbook order: E, rotations (highest order

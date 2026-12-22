@@ -240,29 +240,8 @@ class Panel(QWidget):
         locked = bool(molecule.locked_group)
         self._updating = True
         self.group_label.setText(group_html(result.description_group))
-        details = f'electronic group {group_html(result.electronic_group)}'
-        if molecule.electronic_group:
-            details += f' (forced: {group_html(molecule.electronic_group)})'
-        if result.description_group != result.highest_description_group:
-            highest = group_html(result.highest_description_group)
-            details += f' · highest description group {highest}'
-        order = len(result.operations) if result.operations is not None else 1
-        details += (f'<br>order {order} · {len(molecule.atoms)} atoms · '
-                    f'{len(result.unique)} unique')
-        if not result.valid:
-            error = self.main_window.theme.error
-            details += f'<br><span style="color:{error}">{result.message}</span>'
-        self.details.setText(details)
-        if molecule.displacing:
-            reference = group_html(molecule.reference_group)
-            self.lock_badge.setText(f'DISPLACED FROM {reference}')
-        else:
-            self.lock_badge.setText('LOCKED' if locked else '')
-        if locked and not molecule.displacing:
-            scale = self.main_window.ui_scale
-            self.lock_icon.setPixmap(lock_pixmap(self.main_window.theme.muted, round(12 * scale)))
-        else:
-            self.lock_icon.clear()
+        self.details.setText(self._details_html(result))
+        self._show_lock()
         self._fill_group_box(result)
         self.frame_button.setEnabled(not locked and result.frame_count > 1)
         if result.description_group != self._table_group:
@@ -272,6 +251,36 @@ class Panel(QWidget):
         self.update_constraints()
         self._fill_qray_block()
         self._updating = False
+
+    def _details_html(self, result):
+        """Electronic and highest group, order, atom counts and any error."""
+        molecule = self.molecule
+        first = f'electronic group {group_html(result.electronic_group)}'
+        if molecule.electronic_group:
+            first += f' (forced: {group_html(molecule.electronic_group)})'
+        if result.description_group != result.highest_description_group:
+            first += (' · highest description group '
+                      + group_html(result.highest_description_group))
+        order = len(result.operations) if result.operations is not None else 1
+        lines = [first, f'order {order} · {len(molecule.atoms)} atoms · '
+                        f'{len(result.unique)} unique']
+        if not result.valid:
+            error = self.main_window.theme.error
+            lines.append(f'<span style="color:{error}">{result.message}</span>')
+        return '<br>'.join(lines)
+
+    def _show_lock(self):
+        """The badge in the group card: locked, displaced or neither."""
+        molecule, theme = self.molecule, self.main_window.theme
+        self.lock_icon.clear()
+        if molecule.displacing:
+            self.lock_badge.setText(f'DISPLACED FROM {group_html(molecule.reference_group)}')
+        elif molecule.locked_group:
+            self.lock_badge.setText('LOCKED')
+            size = round(12 * self.main_window.ui_scale)
+            self.lock_icon.setPixmap(lock_pixmap(theme.muted, size))
+        else:
+            self.lock_badge.setText('')
 
     def _fill_group_box(self, result):
         """The group menu: the subgroups that fit (describe in), then in build
@@ -330,64 +339,64 @@ class Panel(QWidget):
         return sorted(groups)
 
     def _fill_tree(self, result):
-        atoms, theme, tree = self.molecule.atoms, self.main_window.theme, self.tree
+        tree = self.tree
         self._updating = True
         tree.clear()
-        mono, muted = QFont('DejaVu Sans Mono', 10), QColor(theme.muted)
         self._items = {}
-
-        free_mode = self._free_mode()
-        tree.setHeaderLabels(COLUMNS[:2] + (['free', '', ''] if free_mode else COLUMNS[2:5])
-                             + COLUMNS[5:])
-
-        def number_text(v):
-            return f'{v + 0.0 if abs(v) >= 5e-6 else 0.0:.5f}'
-
-        def coordinates(i, unique):
-            if not free_mode:
-                return [number_text(v) for v in atoms[i].position], [None] * 3
-            if not unique:
-                return [''] * 3, [None] * 3          # images follow
-            params = self.molecule.free_parameters(i)
-            texts = [f'{name} {number_text(value)}' for name, _, value in params]
-            names = [name for name, _, _ in params]
-            return texts + [''] * (3 - len(texts)), names + [None] * (3 - len(names))
-
-        def row(i, parent, unique, count):
-            number = f'{i + 1}' + (f'  ×{count}' if count > 1 else '')
-            texts, names = coordinates(i, unique)
-            cells = [number, atoms[i].label, *texts,
-                     result.site_group[i] if result.site_group else '',
-                     result.orbit_irreps[i] if result.orbit_irreps else '']
-            item = QTreeWidgetItem(parent, cells)
-            item.setData(0, ATOM, i)
-            for column, name in zip(sorted(COORDINATE_COLUMNS), names):
-                item.setData(column, PARAMETER, name)
-            item.setToolTip(len(cells) - 1, cells[-1])        # long Γ are elided
-            item.setFlags(item.flags() | Qt.ItemIsEditable)
-            for column in range(len(cells)):
-                if column in COORDINATE_COLUMNS:
-                    item.setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
-                    item.setFont(column, mono)
-                if unique:
-                    font = item.font(column)
-                    font.setBold(True)
-                    item.setFont(column, font)
-                else:
-                    item.setForeground(column, muted)
-            self._items[i] = item
-            return item
-
+        free = ['free', '', ''] if self._free_mode() else COLUMNS[2:5]
+        tree.setHeaderLabels(COLUMNS[:2] + free + COLUMNS[5:])
         for u, images in self._orbits(result):
-            top = row(u, tree, True, 1 + len(images))
+            top = self._atom_row(tree, u, result, count=1 + len(images))
             for j in images:
-                row(j, top, False, 1)
+                self._atom_row(top, j, result)
             top.setExpanded(self.expand_all.isChecked() or u in self._expanded)
         if self.molecule.displacing:
             self._irrep_boxes()
         elif self.molecule.locked_group:
             self._site_buttons(result)
         self.show_selection(self.main_window.canvas.selection)
+
+    def _atom_row(self, parent, i, result, count=None):
+        """The row of atom i; ``count``: its orbit's size if it is the unique atom."""
+        unique = count is not None
+        number = f'{i + 1}  ×{count}' if unique and count > 1 else f'{i + 1}'
+        texts, names = self._coordinate_cells(i, unique)
+        cells = [number, self.molecule.atoms[i].label, *texts,
+                 result.site_group[i] if result.site_group else '',
+                 result.orbit_irreps[i] if result.orbit_irreps else '']
+        item = QTreeWidgetItem(parent, cells)
+        item.setData(0, ATOM, i)
+        for column, name in zip(sorted(COORDINATE_COLUMNS), names):
+            item.setData(column, PARAMETER, name)
+        item.setToolTip(len(cells) - 1, cells[-1])        # long Γ are elided
+        item.setFlags(item.flags() | Qt.ItemIsEditable)
+        muted = QColor(self.main_window.theme.muted)
+        for column in range(len(cells)):
+            font = item.font(column)
+            if column in COORDINATE_COLUMNS:
+                item.setTextAlignment(column, Qt.AlignRight | Qt.AlignVCenter)
+                font = QFont('DejaVu Sans Mono', 10)
+            if unique:
+                font.setBold(True)
+            else:
+                item.setForeground(column, muted)
+            item.setFont(column, font)
+        self._items[i] = item
+        return item
+
+    def _coordinate_cells(self, i, unique):
+        """(texts, free parameter names) of atom i's three coordinate columns."""
+        def text(value):
+            return f'{value if abs(value) >= 5e-6 else 0.0:.5f}'
+
+        if not self._free_mode():
+            return [text(v) for v in self.molecule.atoms[i].position], [None] * 3
+        if not unique:
+            return [''] * 3, [None] * 3          # images follow
+        params = self.molecule.free_parameters(i)
+        padding = 3 - len(params)
+        return ([f'{name} {text(value)}' for name, _, value in params] + [''] * padding,
+                [name for name, _, _ in params] + [None] * padding)
 
     def _irrep_boxes(self):
         """Displacement mode: on each orbit's row a drop-down of the irreps its

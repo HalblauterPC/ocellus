@@ -5,43 +5,27 @@ painted back to front, so atoms, bonds, planes and axes overlap correctly.
 """
 from __future__ import annotations
 
-from functools import cache
 from math import cos, pi, sin
 
 import numpy as np
-from PySide6.QtCore import (
-    QByteArray,
-    QDataStream,
-    QMarginsF,
-    QPointF,
-    QRect,
-    QRectF,
-    QSizeF,
-    Qt,
-    QTimer,
-    Signal,
-)
-from PySide6.QtGui import (
-    QBrush,
-    QColor,
-    QFont,
-    QImage,
-    QPageSize,
-    QPainter,
-    QPainterPath,
-    QPdfWriter,
-    QPen,
-    QPicture,
-    QPixmap,
-    QPolygonF,
-)
-from PySide6.QtSvg import QSvgGenerator
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from . import drags
 from . import pointgroups as pg
 from .elements import TETRAHEDRAL_DEGREES, Atom, ball_radius, colors, covalent_radius
+from .shapes import (
+    SEAM_OVERLAP,
+    ball_colors,
+    draw_arrow,
+    paper_pixmap,
+    point,
+    qt_polygons,
+    stick_polygons,
+)
 from .theme import LIGHT
+from .viewcube import ViewCube, draw_triad
 
 HINTS = {
     'rotate': 'drag: rotate · ctrl-drag: turn in the screen plane · shift/middle-drag: pan'
@@ -60,127 +44,6 @@ CURSORS = {'rotate': Qt.ArrowCursor, 'move': Qt.PointingHandCursor,
            'draw': Qt.CrossCursor, 'erase': Qt.PointingHandCursor}
 BOND_HALF_WIDTH = 0.105     # Å
 CLICK_RADIUS = 4            # px: a press that moves less is a click
-
-
-def paper_pixmap(rgb, grain, size=256):
-    """Background tile: base colour, noise and horizontal fibres."""
-    rng = np.random.default_rng(1)
-    noise = rng.normal(0, 3.2 * grain, (size, size))
-    fibres = rng.normal(0, grain, (size, size)).cumsum(1) * 0.08
-    img = np.zeros((size, size, 4), np.uint8)
-    for c in range(3):
-        img[..., c] = np.clip(rgb[c] + noise + fibres - fibres.mean(), 0, 255)
-    img[..., 3] = 255
-    return QPixmap.fromImage(QImage(img.data, size, size, 4 * size, QImage.Format_RGBA8888).copy())
-
-
-def point(xy):
-    return QPointF(float(xy[0]), float(xy[1]))
-
-
-
-CAP_POINTS = 13         # points on the half ellipse closing a stick
-SEAM_OVERLAP = 0.8      # px the first stick half reaches under the second
-SHADE_EDGE = 0.35       # a stick is in shade beyond this fraction of its half width
-FADE = 0.6              # faded symmetry images: this much of the colour is paper
-
-
-FIGURE_DPI = 96         # the resolution QPicture records at
-FIGURE_RASTER_SCALE = 3     # PNG/JPG: pixels per screen pixel (288 dpi)
-
-
-def clip_half_plane(points, origin, direction):
-    """The part of a polygon (n, 2 or more coordinates) on the side of the line
-    through ``origin`` that ``direction`` points to (Sutherland-Hodgman, one edge)."""
-    if len(points) == 0:
-        return points
-    d = (points - origin) @ direction
-    out = []
-    for k in range(len(points)):
-        p, q, dp, dq = points[k - 1], points[k], d[k - 1], d[k]
-        if dq >= 0:
-            if dp < 0:
-                out.append(p + (q - p) * dp / (dp - dq))
-            out.append(q)
-        elif dp >= 0:
-            out.append(p + (q - p) * dp / (dp - dq))
-    return np.array(out).reshape(-1, points.shape[1])
-
-
-def _stick_templates():
-    """The outline of half a stick, from its square end in the middle to its round
-    end at the ball, and the part of it in shade.  Rows: (0 at the middle or 1 at
-    the end, along the stick in units of the cap's reach, across in half widths)."""
-    t = np.linspace(pi / 2, -pi / 2, CAP_POINTS)
-    cap = np.stack([np.ones(CAP_POINTS), np.cos(t), np.sin(t)], axis=1)
-    outline = np.vstack([cap, [(0, 0, -1), (0, 0, 1)]])
-    return outline, clip_half_plane(outline, np.array([0, 0, SHADE_EDGE]), np.array([0, 0, 1]))
-
-
-STICK_OUTLINE, STICK_SHADE = _stick_templates()
-
-
-def stick_polygons(screen, squash, half, rim, overlap):
-    """Polygons of m sticks: (rims, bodies, shaded parts), each (m, 2, points, 2)
-    for the halves towards the first and the second atom.
-
-    screen: (m, 3, 2), start, middle and end of each stick; squash: (m,), short
-    over long axis of its round ends; half, rim: half width and rim width in px;
-    overlap: (m,), px the first half reaches past the middle."""
-    along = screen[:, 2] - screen[:, 0]
-    along /= np.linalg.norm(along, axis=1)[:, None]
-    outwards = np.stack([-along, along], axis=1)                # (m, 2, 2): per half
-    across = np.stack([-along[:, 1], along[:, 0]], axis=1)[:, None, None]
-    ends = screen[:, [0, 2]]
-    middles = np.repeat(screen[:, 1:2], 2, axis=1)
-    middles[:, 0] -= overlap[:, None] * outwards[:, 0]
-
-    def place(template, extra):
-        at_end, forward, sideways = template.T[:, :, None]
-        reach = (half * squash + extra)[:, None, None, None]
-        return (middles[:, :, None] + at_end * (ends - middles)[:, :, None]
-                + forward * reach * outwards[:, :, None] + sideways * (half + extra) * across)
-
-    return place(STICK_OUTLINE, rim), place(STICK_OUTLINE, 0), place(STICK_SHADE, 0)
-
-
-def qt_polygons(points):
-    """The QPolygonF of each row of (n, points, 2).  Qt reads them from one binary
-    stream (count, then x, y as big-endian doubles): about 20 times faster than
-    creating every QPointF in Python."""
-    n, size = points.shape[:2]
-    records = np.empty(n, [('size', '>u4'), ('points', '>f8', (size, 2))])
-    records['size'], records['points'] = size, points
-    stream = QDataStream(QByteArray(records.tobytes()))
-    polygons = [QPolygonF() for _ in range(n)]
-    for p in polygons:
-        stream >> p
-    return polygons
-
-
-def draw_arrow(painter, a, b, color, width=2.2, head=9.0):
-    """An arrow from a to b (screen points) with a head of ``head`` px."""
-    length = np.hypot(*(b - a))
-    if length < 2:
-        return
-    u = (b - a) / length
-    n = 0.45 * head * np.array([-u[1], u[0]])
-    painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap))
-    painter.drawLine(point(a), point(b - u * min(head * 0.6, length / 2)))
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(color)
-    painter.drawPolygon(QPolygonF([point(b), point(b - u * head + n), point(b - u * head - n)]))
-
-
-@cache
-def ball_colors(element, paper=None):
-    """(lit, shaded) colours of an atom, mixed with the ``paper`` colour if given."""
-    lit, shade = (QColor(c) for c in colors(element))
-    if paper is not None:
-        for c in (lit, shade):
-            c.setRgb(*(int((1 - FADE) * own + FADE * other)
-                       for own, other in zip(c.getRgb(), paper)))
-    return lit, shade
 
 
 class Canvas(QWidget):
@@ -203,7 +66,7 @@ class Canvas(QWidget):
         self.show = dict(planes=False, axes=False, inversion=False, numbers=False,
                          images='faded', hints=True)
         self.selection: list[int] = []
-        self.figure = False                 # drawing a figure (save_figure), not the screen
+        self.figure = False                 # drawing a figure , not the screen
         self.arrows_on = None               # atom carrying the x, y, z arrows (right-click menu)
         self.hover = None
         self._drag = None                   # the drags.Drag while a button is down
@@ -213,7 +76,7 @@ class Canvas(QWidget):
         self._preview = []                  # draw tool: where the atoms would go
         self._orbit_mates = set()
         self._pinned = set()               # fixed atoms and their images
-        self._cube_hover = None             # direction of the view cube under the cursor
+        self.cube = ViewCube(self)
         self._turning = None                # timer of a view turn
         self.ui_scale = 1.0                 # text size (Ctrl +/-)
         self.set_theme(LIGHT)
@@ -281,10 +144,10 @@ class Canvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(self.rect(), QBrush(self._paper))
-        self._draw_scene(painter)
+        self.draw_scene(painter)
         painter.end()
 
-    def _draw_scene(self, painter):
+    def draw_scene(self, painter):
         """Everything on the paper.  As a figure (``self.figure``) only the
         molecule, its symmetry elements and displacements: no selection, hover,
         preview, measurements, arrows, hints, triad or cube."""
@@ -318,92 +181,10 @@ class Canvas(QWidget):
         self._draw_measurement(painter)
         self._draw_arrows(painter)
         self._draw_hint(painter)
-        self._draw_triad(painter)
-        self._draw_cube(painter)
+        draw_triad(self, painter)
+        self.cube.draw(painter)
 
     # ----------------------------------------------------------------- figure
-    FIGURE_MARGIN = 12      # px around the drawing
-
-    def figure_picture(self):
-        """The view as a figure, recorded as vector commands, and the rectangle
-        it covers (with a margin)."""
-        picture = QPicture()
-        painter = QPainter(picture)
-        painter.setRenderHint(QPainter.Antialiasing)
-        self.figure = True
-        try:
-            self._draw_scene(painter)
-        finally:
-            self.figure = False
-            painter.end()
-        # the painted pixels give the extent (QPicture.boundingRect is unreliable)
-        image = QImage(self.size(), QImage.Format_ARGB32)
-        image.fill(Qt.transparent)
-        probe = QPainter(image)
-        picture.play(probe)
-        probe.end()
-        bits = image.constBits()
-        alpha = np.frombuffer(bits, np.uint8).reshape(image.height(), image.bytesPerLine())
-        alpha = alpha[:, 3:4 * image.width():4]                 # ARGB32 little-endian: A last
-        rows, cols = np.nonzero(alpha)
-        if not len(rows):
-            return picture, QRect(0, 0, 1, 1)
-        m = self.FIGURE_MARGIN
-        return picture, QRect(int(cols.min()) - m, int(rows.min()) - m,
-                              int(cols.max() - cols.min()) + 1 + 2 * m,
-                              int(rows.max() - rows.min()) + 1 + 2 * m)
-
-    def save_figure(self, path):
-        """Write the view as a figure, cropped to the drawing; the extension
-        picks the format: SVG or PDF (vector; no background, PDF: the white
-        page), PNG (transparent) or JPG (white), rendered at FIGURE_RASTER_SCALE
-        times the screen size."""
-        path = str(path)
-        picture, rect = self.figure_picture()
-        suffix = path.lower().rsplit('.', 1)[-1]
-        if suffix in ('png', 'jpg', 'jpeg'):
-            k = FIGURE_RASTER_SCALE
-            image = QImage(rect.size() * k, QImage.Format_ARGB32_Premultiplied)
-            image.fill(Qt.transparent if suffix == 'png' else Qt.white)
-            painter = QPainter(image)
-            painter.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing
-                                   | QPainter.SmoothPixmapTransform)
-            painter.scale(k, k)
-            painter.translate(-rect.topLeft())
-            picture.play(painter)
-            painter.end()
-            if suffix != 'png':
-                image = image.convertToFormat(QImage.Format_RGB32)
-            # the print size (288 dpi), set only now: a QPicture would scale by it
-            dots_per_metre = round(FIGURE_DPI * k / 0.0254)
-            image.setDotsPerMeterX(dots_per_metre)
-            image.setDotsPerMeterY(dots_per_metre)
-            if not image.save(path, quality=95 if suffix != 'png' else -1):
-                raise OSError(f'could not write {path}')
-            return
-        if suffix == 'pdf':
-            # a QPicture scales by the device's resolution against its own (the
-            # screen's, 96 dpi): both devices get 96 dpi, the page is in points
-            device = QPdfWriter(path)
-            device.setResolution(FIGURE_DPI)
-            device.setPageSize(QPageSize(QSizeF(rect.size()) * 72 / FIGURE_DPI, QPageSize.Point))
-            device.setPageMargins(QMarginsF(0, 0, 0, 0))
-            device.setCreator('Ocellus')
-        elif suffix == 'svg':
-            device = QSvgGenerator()
-            device.setFileName(path)
-            device.setResolution(FIGURE_DPI)
-            device.setSize(rect.size())
-            device.setViewBox(QRect(0, 0, rect.width(), rect.height()))
-            device.setTitle('Ocellus figure')
-        else:
-            raise ValueError(f'a figure is .svg, .pdf, .png or .jpg, not {path}')
-        painter = QPainter(device)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.translate(-rect.topLeft())
-        picture.play(painter)
-        painter.end()
-
     def _draw_measurement(self, painter):
         """The selection's measurement (2-4 atoms) and the kept constraints: a
         dashed chain in atom order and the value next to it."""
@@ -498,43 +279,6 @@ class Canvas(QWidget):
                 best = (d, k)
         return None if best is None else best[1]
 
-    # --------------------------------------------------- view cube and triad
-    CUBE_HALF = 26          # px, half the edge of the view cube (times ui_scale)
-    CUBE_ZONE = 0.55        # face coordinate beyond which a click means an edge or corner
-    FACE_NAMES = {(0, 1): 'x', (0, -1): '−x', (1, 1): 'y', (1, -1): '−y',
-                  (2, 1): 'z', (2, -1): '−z'}
-
-    def _cube_centre(self):
-        margin = (self.CUBE_HALF + 22) * self.ui_scale
-        return np.array([self.width() - margin, margin])
-
-    def _cube_point(self, x, y):
-        """The point of the view cube (cube coordinates in [-1, 1]) under the
-        screen point, on a face turned to the viewer; None if off the cube."""
-        h = self.CUBE_HALF * self.ui_scale
-        q = (np.array([x, y]) - self._cube_centre()) / h * [1, -1]
-        r = self.view_rotation
-        base, ray = r.T @ np.array([q[0], q[1], 0.0]), r.T @ pg.Z_AXIS
-        best = None
-        for k in range(3):
-            for sign in (1, -1):
-                facing = sign * ray[k]
-                if facing <= 1e-6:
-                    continue
-                t = (sign - base[k]) / ray[k]
-                p = base + t * ray
-                if np.abs(p).max() <= 1 + 1e-6 and (best is None or t > best[0]):
-                    best = (t, p)
-        return None if best is None else best[1]
-
-    def cube_direction(self, x, y):
-        """Face, edge or corner of the view cube under the screen point, as a
-        direction with components -1, 0, 1; None if off the cube."""
-        p = self._cube_point(x, y)
-        if p is None:
-            return None
-        return tuple(int(np.sign(c)) if abs(c) > self.CUBE_ZONE else 0 for c in p)
-
     def look_along(self, direction, steps=10):
         """Turn the view so that ``direction`` points at the viewer (z stays up
         unless looking along it), in a short animation."""
@@ -566,70 +310,6 @@ class Canvas(QWidget):
         self._turning = QTimer(self, interval=15)
         self._turning.timeout.connect(step)
         self._turning.start()
-
-    def _draw_cube(self, painter):
-        """A paper cube: faces named by the axes they face; clicks on a face,
-        an edge or a corner look along it."""
-        h, centre = self.CUBE_HALF * self.ui_scale, self._cube_centre()
-        r = self.view_rotation
-
-        def screen(p):
-            q = r @ p
-            return QPointF(centre[0] + h * q[0], centre[1] - h * q[1])
-
-        def face_rectangle(k, sign, lo, hi):
-            """Rectangle on face (k, sign) over the face coordinates [lo, hi]²."""
-            j, m = [a for a in range(3) if a != k]
-            corners = []
-            for u, v in ((lo[0], lo[1]), (hi[0], lo[1]), (hi[0], hi[1]), (lo[0], hi[1])):
-                p = np.zeros(3)
-                p[k], p[j], p[m] = sign, u, v
-                corners.append(screen(p))
-            return QPolygonF(corners)
-
-        faces = [(k, sign) for k in range(3) for sign in (1, -1) if sign * r[2, k] > 1e-3]
-        faces.sort(key=lambda f: f[1] * r[2, f[0]])
-        line, card = QColor(self.theme.border), QColor(self.theme.card)
-        hover = self._cube_hover
-        for k, sign in faces:
-            painter.setPen(QPen(line, 1.2))
-            painter.setBrush(card)
-            painter.drawPolygon(face_rectangle(k, sign, (-1, -1), (1, 1)))
-            if hover is not None and hover[k] == sign:
-                j, m = [a for a in range(3) if a != k]
-                span = {1: (self.CUBE_ZONE, 1), -1: (-1, -self.CUBE_ZONE),
-                        0: (-self.CUBE_ZONE, self.CUBE_ZONE)}
-                lo = (span[hover[j]][0], span[hover[m]][0])
-                hi = (span[hover[j]][1], span[hover[m]][1])
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(self.theme.active))
-                painter.drawPolygon(face_rectangle(k, sign, lo, hi))
-            painter.setPen(QPen(QColor(self.theme.line), 1))
-            painter.setBrush(Qt.NoBrush)
-            z = self.CUBE_ZONE
-            painter.drawPolygon(face_rectangle(k, sign, (-z, -z), (z, z)))
-            middle = np.zeros(3)
-            middle[k] = sign
-            painter.setPen(QColor(self.theme.ink if sign * r[2, k] > 0.35 else self.theme.muted))
-            painter.setFont(QFont('DejaVu Serif', round(10 * self.ui_scale), italic=True))
-            at = screen(middle)
-            painter.drawText(QRectF(at.x() - 20, at.y() - 10, 40, 20), Qt.AlignCenter,
-                             self.FACE_NAMES[(k, sign)])
-
-    def _draw_triad(self, painter):
-        """The coordinate axes x, y, z in the bottom left corner, ink on paper."""
-        length = 22 * self.ui_scale
-        origin = np.array([34 * self.ui_scale, self.height() - 52 * self.ui_scale])
-        r = self.view_rotation
-        painter.setFont(QFont('DejaVu Serif', round(10 * self.ui_scale), italic=True))
-        for k in sorted(range(3), key=lambda k: r[2, k]):         # back to front
-            v = r[:, k]
-            end = origin + length * np.array([v[0], -v[1]])
-            color = QColor(self.theme.ink if v[2] > -0.2 else self.theme.muted)
-            painter.setPen(QPen(color, 1.5, Qt.SolidLine, Qt.RoundCap))
-            painter.drawLine(point(origin), point(end))
-            label = end + 8 * self.ui_scale * pg.unit(np.array([v[0], -v[1]]) + 1e-9)
-            painter.drawText(QRectF(label[0] - 8, label[1] - 8, 16, 16), Qt.AlignCenter, 'xyz'[k])
 
     def _atom_and_bond_primitives(self, result):
         atoms = self.molecule.atoms
@@ -1027,7 +707,7 @@ class Canvas(QWidget):
         x, y = event.position().x(), event.position().y()
         self._dragging = False
         if event.button() == Qt.LeftButton:
-            direction = self.cube_direction(x, y)
+            direction = self.cube.direction_at(x, y)
             if direction is not None:
                 self.look_along(direction)
                 return
@@ -1084,9 +764,9 @@ class Canvas(QWidget):
         self.update()
 
     def _hover_at(self, x, y, modifiers):
-        cube, atom = self.cube_direction(x, y), self.atom_at(x, y)
-        if (cube, atom) != (self._cube_hover, self.hover):
-            self._cube_hover, self.hover = cube, atom
+        cube, atom = self.cube.direction_at(x, y), self.atom_at(x, y)
+        if (cube, atom) != (self.cube.hover, self.hover):
+            self.cube.hover, self.hover = cube, atom
             self.update()
         if self.tool == 'draw':
             self.update_preview(x, y, modifiers)
@@ -1196,7 +876,7 @@ class Canvas(QWidget):
         self.set_selection(range(len(self.molecule.atoms)))
 
     def leaveEvent(self, event):
-        self.hover = self._cube_hover = None
+        self.hover = self.cube.hover = None
         self._preview = []
         self.update()
         super().leaveEvent(event)

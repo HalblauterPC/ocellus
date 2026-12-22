@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .canvas import Canvas
 from .elements import Atom
+from .figure import save_figure
 from .io import read_file, read_qray, read_xyz, scan_block, write_xyz
 from .molecule import Molecule
 from .panel import Panel
@@ -130,6 +131,22 @@ class MainWindow(QMainWindow):
         bar = QToolBar('tools', movable=False)
         bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)     # only Lock has an icon
         self.addToolBar(Qt.TopToolBarArea, bar)
+        self._add_tools(bar)
+        bar.addSeparator()
+        self._add_modes(bar)
+        bar.addSeparator()
+        bar.addWidget(self._view_button())
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        bar.addWidget(self._examples_button())
+        self._action(bar, 'New', 'Start an empty molecule', self.new_molecule, shortcut='Ctrl+N')
+        self._action(bar, 'Open', 'Open an xyz file or a Qray input', self.open_file,
+                     shortcut='Ctrl+O')
+        bar.addWidget(self._export_button())
+        self._add_window_keys()
+
+    def _add_tools(self, bar):
         tool_group = QActionGroup(self, exclusive=True)
         self.tool_actions = {}
         for key, (text, tooltip, shortcut) in TOOLS.items():
@@ -144,7 +161,8 @@ class MainWindow(QMainWindow):
         self.brush_box.setToolTip('Atom to draw: C, N, H(2) or D, ghost H*')
         self.brush_box.currentTextChanged.connect(self._set_brush)
         bar.addWidget(self.brush_box)
-        bar.addSeparator()
+
+    def _add_modes(self, bar):
         self.lock_action = self._action(
             bar, 'Lock', 'Build: edit the unique atoms, images follow. '
             'Displace: an atom moves with its orbit, inside its irrep', self._lock,
@@ -158,22 +176,17 @@ class MainWindow(QMainWindow):
             'valence and bond order, ideal angles, flat double bonds; constraints, groups and '
             'fixed atoms are kept', self.relax,
             shortcut='X')
-        bar.addSeparator()
-        bar.addWidget(self._view_button())
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        bar.addWidget(spacer)
+
+    def _examples_button(self):
         examples = QToolButton(text='Examples ▾', popupMode=QToolButton.InstantPopup)
         menu = QMenu(examples)
         for name in PRESETS:
             menu.addAction(name, lambda n=name: self.load_preset(n))
         examples.setMenu(menu)
-        bar.addWidget(examples)
-        self._action(bar, 'New', 'Start an empty molecule', self.new_molecule, shortcut='Ctrl+N')
-        self._action(bar, 'Open', 'Open an xyz file or a Qray input', self.open_file,
-                     shortcut='Ctrl+O')
-        bar.addWidget(self._export_button())
-        # window-wide keys; text fields keep theirs (Qt gives them precedence)
+        return examples
+
+    def _add_window_keys(self):
+        """Keys that work everywhere but in text fields, which keep their own."""
         for text, shortcuts, slot in (
                 ('Undo', ['Ctrl+Z'], self.molecule.undo),
                 ('Redo', ['Ctrl+Shift+Z', 'Ctrl+Y'], self.molecule.redo),
@@ -425,7 +438,7 @@ class MainWindow(QMainWindow):
         if path.suffix.lower() not in ('.svg', '.pdf', '.png', '.jpg', '.jpeg'):
             path = path.with_suffix(FIGURE_FILTERS[chosen] if chosen in FIGURE_FILTERS
                                     else '.svg')
-        self.canvas.save_figure(path)
+        save_figure(self.canvas, path)
         self.statusBar().showMessage(f'wrote {path.name}', 4000)
 
     def save_scan(self, kind):

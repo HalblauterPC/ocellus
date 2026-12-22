@@ -12,6 +12,7 @@ QtGui = pytest.importorskip('PySide6.QtGui')
 from ocellus import pointgroups as pg  # noqa: E402
 from ocellus.app import MainWindow  # noqa: E402
 from ocellus.elements import Atom, ball_radius  # noqa: E402
+from ocellus.figure import figure_picture, save_figure  # noqa: E402
 from ocellus.theme import DARK, LIGHT  # noqa: E402
 
 
@@ -81,7 +82,7 @@ def test_sticks_end_on_the_ball_surfaces(window):
 
 
 def test_qt_reads_the_polygons_as_given():
-    from ocellus.canvas import qt_polygons
+    from ocellus.shapes import qt_polygons
     points = np.random.default_rng(0).normal(0, 1e3, (4, 5, 2))
     read = [[(p.x(), p.y()) for p in polygon] for polygon in qt_polygons(points)]
     assert np.array_equal(read, points)
@@ -206,8 +207,8 @@ def test_one_export_dialog(window, tmp_path, monkeypatch):
 
 def test_view_cube_turns_the_view(window, app):
     canvas = window.canvas
-    centre = canvas._cube_centre()
-    direction = canvas.cube_direction(*centre)              # the face nearest the viewer
+    centre = canvas.cube.centre()
+    direction = canvas.cube.direction_at(*centre)              # the face nearest the viewer
     assert direction is not None and sum(map(abs, direction)) == 1
     canvas.look_along((1, 1, 1))
     for _ in range(40):
@@ -215,8 +216,8 @@ def test_view_cube_turns_the_view(window, app):
         QtCore.QThread.msleep(5)
     assert np.allclose(canvas.view_rotation[2], np.ones(3) / np.sqrt(3))
     assert np.allclose(canvas.view_rotation @ canvas.view_rotation.T, np.eye(3))
-    assert canvas.cube_direction(*centre) == (1, 1, 1)     # now the corner faces us
-    assert canvas.cube_direction(5, canvas.height() - 5) is None
+    assert canvas.cube.direction_at(*centre) == (1, 1, 1)     # now the corner faces us
+    assert canvas.cube.direction_at(5, canvas.height() - 5) is None
 
 
 def test_text_scale(window):
@@ -452,7 +453,7 @@ def test_ctrl_drag_turns_the_view_in_the_screen_plane(window):
 
 
 def test_clip_half_plane_by_hand():
-    from ocellus.canvas import clip_half_plane
+    from ocellus.shapes import clip_half_plane
     square = np.array([[0, 0], [2, 0], [2, 2], [0, 2]], float)
     right = clip_half_plane(square, np.array([1.0, 0]), np.array([1.0, 0]))
     assert sorted(map(tuple, right)) == [(1, 0), (1, 2), (2, 0), (2, 2)]
@@ -498,7 +499,7 @@ def test_no_black_sticks_seen_from_the_side(window):
 
 # ------------------------------------------------------------------- figures
 def figure_pixels(canvas):
-    picture, rect = canvas.figure_picture()
+    picture, rect = figure_picture(canvas)
     image = QtGui.QImage(rect.size(), QtGui.QImage.Format_ARGB32)
     image.fill(QtCore.Qt.transparent)
     painter = QtGui.QPainter(image)
@@ -517,11 +518,11 @@ def test_svg_figure_is_vector_and_cropped(window, tmp_path, style):
     canvas = window.canvas
     canvas.show['images'] = style
     canvas.show['numbers'] = True
-    canvas.save_figure(tmp_path / 'f.svg')
+    save_figure(canvas, tmp_path / 'f.svg')
     root = ET.parse(tmp_path / 'f.svg').getroot()
     tags = {e.tag.split('}')[1] for e in root.iter()}
     assert 'image' not in tags and 'path' in tags and 'text' in tags
-    _, rect = canvas.figure_picture()
+    _, rect = figure_picture(canvas)
     assert root.get('viewBox') == f'0 0 {rect.width()} {rect.height()}'
     assert rect.width() < canvas.width() and rect.height() < canvas.height()
 
@@ -531,11 +532,11 @@ def test_pdf_figure_page_is_the_crop(window, tmp_path):
     window.load_preset('Benzene (D6h)')
     canvas = window.canvas
     canvas.show['images'] = 'translucent'
-    canvas.save_figure(tmp_path / 'f.pdf')
+    save_figure(canvas, tmp_path / 'f.pdf')
     data = (tmp_path / 'f.pdf').read_bytes()
     assert data.startswith(b'%PDF') and b'/Subtype /Image' not in data
     box = [float(v) for v in re.search(rb'/MediaBox \[([^\]]+)\]', data).group(1).split()]
-    _, rect = canvas.figure_picture()
+    _, rect = figure_picture(canvas)
     assert box[2] - box[0] == pytest.approx(rect.width() * 72 / 96, abs=0.5)
     assert box[3] - box[1] == pytest.approx(rect.height() * 72 / 96, abs=0.5)
 
@@ -580,9 +581,9 @@ def test_raster_figure_is_three_times_the_crop(window, tmp_path, suffix):
     PNG keeps a transparent background, JPG is white."""
     window.load_preset('Water (C2v)')
     canvas = window.canvas
-    canvas.save_figure(tmp_path / f'f.{suffix}')
+    save_figure(canvas, tmp_path / f'f.{suffix}')
     image = QtGui.QImage(str(tmp_path / f'f.{suffix}'))
-    _, rect = canvas.figure_picture()
+    _, rect = figure_picture(canvas)
     assert (image.width(), image.height()) == (3 * rect.width(), 3 * rect.height())
     assert image.dotsPerMeterX() * 0.0254 == pytest.approx(288, abs=0.5)    # print size
     corner = image.pixelColor(2, 2)
