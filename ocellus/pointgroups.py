@@ -34,6 +34,20 @@ def unit(v):
     return v / np.linalg.norm(v)
 
 
+def perpendicular(v):
+    """A unit vector perpendicular to v."""
+    return unit(np.cross(v, X_AXIS if abs(v[0]) < 0.9 * np.linalg.norm(v) else Y_AXIS))
+
+
+def powers(matrix):
+    """E, g, g², ... of an operation of finite order."""
+    out, g = [np.eye(3)], matrix
+    while not np.allclose(g, np.eye(3), atol=1e-6) and len(out) < 2 * MAX_AXIS_ORDER:
+        out.append(g)
+        g = g @ matrix
+    return out
+
+
 def rotation(axis, angle):
     """Rotation by ``angle`` about ``axis`` (right-handed, Rodrigues)."""
     a = unit(axis)
@@ -313,7 +327,7 @@ def element_directions(operations):
 
 
 def _contains(operations, matrix, tol=0.08):
-    return np.abs(operations - matrix).max(axis=(1, 2)).min() < tol
+    return index_of(operations, matrix, tol) >= 0
 
 
 def find_frames(operations, name, first=False, max_frames=12):
@@ -335,7 +349,7 @@ def find_frames(operations, name, first=False, max_frames=12):
     frames = []
     about_z = generators[0]         # every group's first generator needs only z
     for z in directions:            # z along an element, x along a perpendicular one
-        helper = unit(np.cross(z, X_AXIS if abs(z[0]) < 0.9 else Y_AXIS))
+        helper = perpendicular(z)
         frame = np.array([helper, np.cross(z, helper), z])
         if not _contains(operations, frame.T @ about_z @ frame):
             continue
@@ -456,7 +470,7 @@ def _mulliken_labels(name, ops, irreps):
         return chars[index_of(ops, matrix, 1e-4)]
 
     def contains(matrix):
-        return index_of(ops, matrix, 1e-4) >= 0
+        return _contains(ops, matrix, 1e-4)
 
     has_inversion = contains(INVERSION)
     has_sigma_h = not has_inversion and contains(reflection(Z_AXIS))

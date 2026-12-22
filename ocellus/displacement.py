@@ -69,12 +69,6 @@ def basis(group, operations, perms, members, label):
     return vectors[:, values > 0.5]
 
 
-def site_projector(operations, perms, atom):
-    """Projector onto the directions the atom's site group leaves fixed (its
-    plane, axis or point): the mean of the stabiliser's matrices."""
-    return np.mean([g for g, p in zip(operations, perms) if p[atom] == atom], axis=0)
-
-
 def follow(basis_columns, row, target):
     """The displacement in span(basis_columns) whose atom ``row`` comes closest to
     ``target`` (least squares, smallest norm): the whole orbit moves along."""

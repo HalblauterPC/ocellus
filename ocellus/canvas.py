@@ -38,8 +38,9 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import QWidget
 
+from . import drags
 from . import pointgroups as pg
-from .elements import Atom, ball_radius, colors, covalent_radius
+from .elements import TETRAHEDRAL_DEGREES, Atom, ball_radius, colors, covalent_radius
 from .theme import LIGHT
 
 HINTS = {
@@ -59,7 +60,6 @@ CURSORS = {'rotate': Qt.ArrowCursor, 'move': Qt.PointingHandCursor,
            'draw': Qt.CrossCursor, 'erase': Qt.PointingHandCursor}
 BOND_HALF_WIDTH = 0.105     # Å
 CLICK_RADIUS = 4            # px: a press that moves less is a click
-TETRAHEDRAL = np.radians(109.5)
 
 
 def paper_pixmap(rgb, grain, size=256):
@@ -158,6 +158,20 @@ def qt_polygons(points):
     return polygons
 
 
+def draw_arrow(painter, a, b, color, width=2.2, head=9.0):
+    """An arrow from a to b (screen points) with a head of ``head`` px."""
+    length = np.hypot(*(b - a))
+    if length < 2:
+        return
+    u = (b - a) / length
+    n = 0.45 * head * np.array([-u[1], u[0]])
+    painter.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(point(a), point(b - u * min(head * 0.6, length / 2)))
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(color)
+    painter.drawPolygon(QPolygonF([point(b), point(b - u * head + n), point(b - u * head - n)]))
+
+
 @cache
 def ball_colors(element, paper=None):
     """(lit, shaded) colours of an atom, mixed with the ``paper`` colour if given."""
@@ -192,12 +206,10 @@ class Canvas(QWidget):
         self.figure = False                 # drawing a figure (save_figure), not the screen
         self.arrows_on = None               # atom carrying the x, y, z arrows (right-click menu)
         self.hover = None
-        self._press = None                  # (x, y, button, modifiers) while a button is down
-        self._last = None
-        self._drag = None                   # (kind, ...) as set in mousePressEvent
+        self._drag = None                   # the drags.Drag while a button is down
         self._dragging = False              # the cursor has left the click radius
-        self._rubber_band = None
-        self._selection_rectangle = None    # move tool: drag on empty space
+        self.rubber_band = None
+        self.selection_rectangle = None    # move tool: drag on empty space
         self._preview = []                  # draw tool: where the atoms would go
         self._orbit_mates = set()
         self._pinned = set()               # fixed atoms and their images
@@ -292,15 +304,15 @@ class Canvas(QWidget):
             draw(painter)
         if self.figure:
             return
-        if self._rubber_band is not None:
+        if self.rubber_band is not None:
             painter.setPen(QPen(QColor(self.theme.accent), 2, Qt.DashLine))
-            painter.drawLine(point(self._rubber_band[0]), point(self._rubber_band[1]))
-        if self._selection_rectangle is not None:
+            painter.drawLine(point(self.rubber_band[0]), point(self.rubber_band[1]))
+        if self.selection_rectangle is not None:
             fill = QColor(self.theme.accent)
             fill.setAlpha(28)
             painter.setPen(QPen(QColor(self.theme.accent), 1.2, Qt.DashLine))
             painter.setBrush(fill)
-            (x0, y0), (x1, y1) = self._selection_rectangle
+            (x0, y0), (x1, y1) = self.selection_rectangle
             painter.drawRoundedRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)),
                                     3, 3)
         self._draw_measurement(painter)
@@ -461,15 +473,8 @@ class Canvas(QWidget):
             if np.linalg.norm(v) < 4:          # pointing at the viewer: no arrow
                 continue
             u = v / np.linalg.norm(v)
-            color = QColor(self.ARROW_COLORS[k])
-            painter.setPen(QPen(color, 2.2 * self.ui_scale, Qt.SolidLine, Qt.RoundCap))
-            painter.drawLine(point(start), point(tip))
-            head = 8 * self.ui_scale
-            side = np.array([-u[1], u[0]])
-            painter.setBrush(color)
-            painter.setPen(Qt.NoPen)
-            painter.drawPolygon([point(tip + u * head), point(tip + side * head * 0.5),
-                                 point(tip - side * head * 0.5)])
+            color, head = QColor(self.ARROW_COLORS[k]), 8 * self.ui_scale
+            draw_arrow(painter, start, tip + u * head, color, 2.2 * self.ui_scale, head)
             painter.setPen(color)
             label = tip + u * (head + 8 * self.ui_scale)
             painter.drawText(QRectF(label[0] - 8, label[1] - 8, 16, 16), Qt.AlignCenter,
@@ -641,11 +646,7 @@ class Canvas(QWidget):
             self._orbit_mates = {i for i in range(len(atoms))
                                  if result.orbit[i] in orbits and i not in self.selection}
         hidden = self.hidden_atoms()
-        self._pinned = set(self.molecule.fixed)   # fixed atoms (locked: with images)
-        if (result is not None and result.orbit is not None and self.molecule.fixed
-                and self.molecule.locked_group and not self.molecule.displacing):
-            orbits = {result.orbit[i] for i in self.molecule.fixed if i < len(atoms)}
-            self._pinned = {i for i in range(len(atoms)) if result.orbit[i] in orbits}
+        self._pinned = self.molecule.all_fixed()
         prims = [(depth[i], 2, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
                  for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
@@ -832,7 +833,8 @@ class Canvas(QWidget):
             prims.append((ref_depth[i], 0,
                           lambda p, c=ref_screen[i], r=r: self._draw_shadow(p, c, r)))
             prims.append((top, 4,
-                          lambda p, a=ref_screen[i], b=screen[i]: self._draw_arrow(p, a, b)))
+                          lambda p, a=ref_screen[i], b=screen[i]:
+                          draw_arrow(p, a, b, QColor(self.theme.error))))
         return prims
 
     def _draw_shadow(self, painter, centre, r):
@@ -841,21 +843,6 @@ class Canvas(QWidget):
         painter.setPen(Qt.NoPen)
         painter.setBrush(color)
         painter.drawEllipse(point(centre), r, r)
-
-    def _draw_arrow(self, painter, a, b, head=9.0):
-        length = np.hypot(*(b - a))
-        if length < 2:
-            return
-        u = (b - a) / length
-        n = np.array([-u[1], u[0]])
-        color = QColor(self.theme.error)
-        painter.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap))
-        tip = b - u * min(head * 0.6, length / 2)
-        painter.drawLine(point(a), point(tip))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(color)
-        painter.drawPolygon(QPolygonF([point(b), point(b - u * head + n * head * 0.45),
-                                       point(b - u * head - n * head * 0.45)]))
 
     def _preview_primitives(self):
         """Draw tool: translucent discs where the new atom and its images would go."""
@@ -898,8 +885,7 @@ class Canvas(QWidget):
 
     def _plane_primitives(self, centre, normal, extent, opacity=1.0, tiles=8):
         """A square plane cut into tiles, so that it interleaves with the atoms."""
-        helper = pg.X_AXIS if abs(normal[0]) < 0.9 else pg.Y_AXIS
-        u = pg.unit(np.cross(normal, helper))
+        u = pg.perpendicular(normal)
         v = np.cross(normal, u)
         steps = np.linspace(-extent, extent, tiles + 1)
         grid = centre + steps[:, None, None] * u + steps[None, :, None] * v
@@ -1006,7 +992,7 @@ class Canvas(QWidget):
     # ------------------------------------------------------------ interaction
     def set_tool(self, tool):
         self.tool = tool
-        self._rubber_band = None
+        self.rubber_band = None
         self._preview = []
         self.setCursor(CURSORS[tool])
         self.update()
@@ -1039,133 +1025,83 @@ class Canvas(QWidget):
 
     def mousePressEvent(self, event):
         x, y = event.position().x(), event.position().y()
-        self._press = (x, y, event.button(), event.modifiers())
-        self._last = (x, y)
-        self._drag, self._dragging = None, False
-        if event.button() != Qt.LeftButton:
-            return
-        direction = self.cube_direction(x, y)
-        if direction is not None:
-            self._press = None
-            self.look_along(direction)
-            return
+        self._dragging = False
+        if event.button() == Qt.LeftButton:
+            direction = self.cube_direction(x, y)
+            if direction is not None:
+                self.look_along(direction)
+                return
+        self._drag = self._start_drag(x, y, event.button(), event.modifiers())
+
+    def _start_drag(self, x, y, button, modifiers):
+        """The Drag that a press at (x, y) begins."""
+        if button == Qt.MiddleButton:
+            return drags.Pan(self, x, y)
+        if button == Qt.RightButton:
+            return drags.Rotate(self, x, y)
+        if button != Qt.LeftButton:
+            return drags.Drag(self, x, y)
         axis = self.arrow_at(x, y)
-        if axis is not None:          # drag along x, y or z
-            start = self.molecule.atoms[self.arrows_on].position.copy()
-            moving = [self.arrows_on] + [i for i in self.selection if i != self.arrows_on]
-            self._drag = ('axis', start, np.eye(3)[axis], self.molecule.grab(moving))
-            return
+        if axis is not None:
+            return drags.MoveAlongAxis(self, x, y, axis)
         if self.arrows_on is not None:
             self.show_arrows(None)
+        shift = bool(modifiers & Qt.ShiftModifier)
+        if self.tool == 'rotate':
+            if shift:
+                return drags.Pan(self, x, y)
+            in_plane = modifiers & Qt.ControlModifier
+            return (drags.TurnInPlane if in_plane else drags.Rotate)(self, x, y)
         hit = self.atom_at(x, y)
-        if self.tool == 'move' and hit is not None:
-            if event.modifiers() & Qt.ShiftModifier:
-                self.set_selection(set(self.selection) ^ set(self.molecule.with_groups([hit])))
-            elif hit not in self.selection:
-                self.set_selection(self.molecule.with_groups([hit]))
-            if hit in self.selection:
-                start = self.molecule.atoms[hit].position.copy()
-                self._drag = ('move', start, self.depth_of(start),
-                              self.molecule.grab([hit] + [i for i in self.selection if i != hit]),
-                              self.molecule.element_constraint(hit))
-        elif self.tool == 'move':
-            self._drag = ('select', event.modifiers() & Qt.ShiftModifier)
-        elif self.tool == 'draw':
-            self._drag = ('draw', hit)
-        elif self.tool == 'erase' and hit is not None:
-            self._delete([hit])
+        if self.tool == 'draw':
+            return drags.DrawAtom(self, x, y, hit)
+        if self.tool == 'erase':
+            if hit is not None:
+                self._delete([hit])
+            return drags.Rotate(self, x, y)
+        if hit is None:
+            return drags.SelectRectangle(self, x, y, add=shift)
+        if shift:
+            self.set_selection(set(self.selection) ^ set(self.molecule.with_groups([hit])))
+        elif hit not in self.selection:
+            self.set_selection(self.molecule.with_groups([hit]))
+        if hit not in self.selection:           # shift took it out
+            return drags.Drag(self, x, y)
+        return drags.MoveAtoms(self, x, y, hit)
 
     def mouseMoveEvent(self, event):
         x, y = event.position().x(), event.position().y()
-        if self._press is None:
-            cube = self.cube_direction(x, y)
-            if cube != self._cube_hover:
-                self._cube_hover = cube
-                self.update()
-            hover = self.atom_at(x, y)
-            if hover != self.hover:
-                self.hover = hover
-                self.update()
-            if self.tool == 'draw':
-                self._update_preview(x, y, event.modifiers())
+        drag = self._drag
+        if drag is None:
+            self._hover_at(x, y, event.modifiers())
             return
-        dx, dy = x - self._last[0], y - self._last[1]
-        self._last = (x, y)
-        button, modifiers = self._press[2:]
-        editing = self._drag is not None and self._drag[0] in ('axis', 'move')
-        if not self._dragging and np.hypot(x - self._press[0], y - self._press[1]) > CLICK_RADIUS:
+        if not self._dragging and np.hypot(*(drag.press - (x, y))) > CLICK_RADIUS:
             self._dragging = True
-            if editing:
+            if drag.edits:
                 self.molecule.push_undo()
-        if editing and not self._dragging:
-            return
-        left = button == Qt.LeftButton
-        if self._drag and self._drag[0] == 'axis':
-            _, start, axis, grabbed = self._drag
-            (s0, s1), _ = self.project(np.array([start, start + axis]))
-            direction = s1 - s0                     # screen pixels per Å along the axis
-            press = np.array(self._press[:2])
-            t = np.dot((x, y) - press, direction) / max(np.dot(direction, direction), 1e-9)
-            moved = self.molecule.move_grabbed(grabbed, t * axis, live=True)
-            self.selection, self.arrows_on = moved, moved[0]
-        elif button == Qt.MiddleButton or (left and self.tool == 'rotate'
-                                         and modifiers & Qt.ShiftModifier):
-            self.pan += (dx, dy)
-        elif left and self.tool == 'rotate' and modifiers & Qt.ControlModifier:
-            # turn in the screen plane, about the view axis, by the angle the
-            # cursor sweeps around the centre of the view
-            cx, cy = self.width() / 2 + self.pan[0], self.height() / 2 + self.pan[1]
-            before = np.arctan2(-(y - dy - cy), x - dx - cx)
-            after = np.arctan2(-(y - cy), x - cx)
-            turn = (after - before + np.pi) % (2 * np.pi) - np.pi
-            self.view_rotation = pg.rotation((0, 0, 1), turn) @ self.view_rotation
-        elif button == Qt.RightButton or (left and self.tool in ('rotate', 'erase')):
-            self.view_rotation = (pg.rotation((0, 1, 0), dx * 0.01)
-                                  @ pg.rotation((1, 0, 0), dy * 0.01) @ self.view_rotation)
-        elif self._drag and self._drag[0] == 'move':
-            _, start, depth, grabbed, constraint = self._drag
-            current = event.modifiers()
-            target = self.unproject(x, y, depth)
-            if current & Qt.ControlModifier:   # the grabbed atom stays on its element
-                target = constraint(target)
-            self.selection = self.molecule.move_grabbed(
-                grabbed, target - start, live=True,
-                in_irrep=True if current & Qt.AltModifier else None)
-        elif self._drag and self._drag[0] == 'select':
-            self._selection_rectangle = (self._press[:2], (x, y))
-        elif self._drag and self._drag[0] == 'draw' and self._drag[1] is not None:
-            (start,), _ = self.project(self.molecule.atoms[self._drag[1]].position)
-            self._rubber_band = (start, (x, y))
-            self._update_preview(x, y, event.modifiers())
+        if self._dragging or not drag.edits:
+            drag.move(x, y, event.modifiers())
         self.update()
 
+    def _hover_at(self, x, y, modifiers):
+        cube, atom = self.cube_direction(x, y), self.atom_at(x, y)
+        if (cube, atom) != (self._cube_hover, self.hover):
+            self._cube_hover, self.hover = cube, atom
+            self.update()
+        if self.tool == 'draw':
+            self.update_preview(x, y, modifiers)
+
     def mouseReleaseEvent(self, event):
-        if self._press is None:
+        if self._drag is None:
             return
         x, y = event.position().x(), event.position().y()
-        dragged = self._dragging
-        drag, rectangle = self._drag, self._selection_rectangle
-        self._press = self._drag = self._rubber_band = self._selection_rectangle = None
-        if (event.button() == Qt.RightButton and not dragged
+        drag, self._drag = self._drag, None
+        self.rubber_band = self.selection_rectangle = None
+        if (event.button() == Qt.RightButton and not self._dragging
                 and (hit := self.atom_at(x, y)) is not None):
             self.atomMenuRequested.emit(hit, event.globalPosition())
             return
-        if dragged and drag and drag[0] == 'axis':
-            self.molecule.changed()
-            self.selectionChanged.emit(self.selection)
-        if dragged and drag and drag[0] == 'move':
-            self.selection = self.molecule.merge_moved(self.selection)
-            self.molecule.changed()
-            self.selectionChanged.emit(self.selection)
-        elif drag and drag[0] == 'select':
-            inside = self.atoms_in_rectangle(*rectangle) if rectangle and dragged else []
-            self.set_selection((set(self.selection) if drag[1] else set()) | set(inside))
-        elif drag and drag[0] == 'draw':
-            start = drag[1]
-            position = self._placement(start, x, y, dragged, event.modifiers())
-            index = self.molecule.add_atom(self.brush.moved_to(position))
-            if index is not None:
-                self.set_selection([index])
+        drag.release(x, y, self._dragging, event.modifiers())
         self.update()
 
     def atoms_in_rectangle(self, corner, other):
@@ -1178,7 +1114,7 @@ class Canvas(QWidget):
         hidden = self.hidden_atoms()
         return [int(i) for i in np.where(inside)[0] if i not in hidden]
 
-    def _placement(self, start, x, y, dragged, modifiers):
+    def placement(self, start, x, y, dragged, modifiers):
         """Where the draw tool puts an atom: at the cursor (in the plane through
         the view centre), or bonded to atom ``start``; ctrl snaps it onto a
         symmetry element."""
@@ -1190,14 +1126,15 @@ class Canvas(QWidget):
             position = self.molecule.snap_to_element(position)
         return position
 
-    def _update_preview(self, x, y, modifiers):
+    def update_preview(self, x, y, modifiers):
         if self.molecule.displacing:
             self._preview = []
         else:
-            start = self._drag[1] if self._drag else self.atom_at(x, y)
-            dragged = self._drag is not None and start is not None
+            drawing = isinstance(self._drag, drags.DrawAtom)
+            start = self._drag.start if drawing else self.atom_at(x, y)
+            dragged = drawing and start is not None
             self._preview = self.molecule.preview(
-                self._placement(start, x, y, dragged, modifiers))
+                self.placement(start, x, y, dragged, modifiers))
         self.update()
 
     def keyPressEvent(self, event):         # ctrl changes the draw preview at once
@@ -1211,7 +1148,7 @@ class Canvas(QWidget):
     def _modifier_changed(self, event):
         if self.tool == 'draw' and event.key() == Qt.Key_Control:
             where = self.mapFromGlobal(self.cursor().pos())
-            self._update_preview(where.x(), where.y(), event.modifiers())
+            self.update_preview(where.x(), where.y(), event.modifiers())
 
     def _bonded_position(self, i, target):
         """Where a new atom bonded to atom i goes: towards ``target`` (screen
@@ -1232,7 +1169,8 @@ class Canvas(QWidget):
             w = up - np.dot(up, u) * u
             if np.linalg.norm(w) < 1e-3:
                 w = right - np.dot(right, u) * u
-            direction = cos(TETRAHEDRAL) * u + sin(TETRAHEDRAL) * pg.unit(w)
+            angle = np.radians(TETRAHEDRAL_DEGREES)
+            direction = cos(angle) * u + sin(angle) * pg.unit(w)
         else:                                  # away from the neighbours
             away = -np.sum(neighbours, axis=0)
             if np.linalg.norm(away) < 0.2:

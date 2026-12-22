@@ -8,6 +8,7 @@ group (Qray plan question 12).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 
 import numpy as np
 
@@ -217,16 +218,11 @@ def detect_group(positions, labels, tol):
     if not is_linear(positions, tol):
         ops = detect_operations(positions, labels, tol)
         return pg.name_group(ops), ops
-    if len(positions) < 2:
-        z = pg.Z_AXIS
-    else:
-        z = pg.sign_normalized(np.linalg.svd(positions)[2][0])
-    x = pg.unit(np.cross(z, pg.X_AXIS if abs(z[0]) < 0.9 else pg.Y_AXIS))
-    frame = np.array([x, np.cross(z, x), z])
+    frame = linear_frames(positions)[0]
     centrosymmetric = (len(positions) > 0 and AtomMatcher(positions, labels, 0.05)
                        .permutation(pg.INVERSION, 0.2) is not None)
     subgroup = 'D2h' if centrosymmetric else 'C2v'
-    ops = np.array([frame.T @ m @ frame for m in pg.standard_operations(subgroup)])
+    ops = frame.T @ pg.standard_operations(subgroup) @ frame
     if len(positions) < 2:
         return 'Kh', ops
     return ('D∞h' if centrosymmetric else 'C∞v'), ops
@@ -239,7 +235,7 @@ def linear_frames(positions):
     if len(positions) < 2:
         return [np.eye(3)]
     axis = pg.sign_normalized(np.linalg.svd(positions)[2][0])
-    other = pg.unit(np.cross(axis, pg.X_AXIS if abs(axis[0]) < 0.9 else pg.Y_AXIS))
+    other = pg.perpendicular(axis)
     return [np.array([other, np.cross(axis, other), axis]),
             np.array([axis, other, np.cross(axis, other)])]
 
@@ -290,12 +286,22 @@ def symmetrize(positions, perms, operations):
     return np.mean(positions[perms] @ operations, axis=0)   # row form of gᵀ x_p(i)
 
 
+def stabiliser(operations, x, tol=1e-6):
+    """The operations that leave the point x where it is, within ``tol``."""
+    operations = np.asarray(operations)
+    return operations[np.linalg.norm(operations @ x - x, axis=1) < tol]
+
+
+def fixed_projector(operations):
+    """Projector onto the points that every operation of a group leaves fixed:
+    a plane, an axis, the centre, or all space for the identity alone."""
+    return np.mean(operations, axis=0)
+
+
 def project_to_site(position, operations, snap):
     """Snap a point near symmetry elements onto them: while an operation moves
     it by less than ``snap`` (its image is that close), project it onto the
-    nearest such element, keeping the ones it already sits on.  The projector
-    onto the common element of a set of operations is the mean of the group
-    they generate."""
+    nearest such element, keeping the ones it already sits on."""
     position = np.asarray(position, float)
     chosen, x = [np.eye(3)], position
     while True:
@@ -304,7 +310,7 @@ def project_to_site(position, operations, snap):
         if not near:
             return x
         chosen.append(operations[min(near)[1]])
-        x = np.mean(pg.close_group(chosen, tol=1e-6), axis=0) @ position
+        x = fixed_projector(pg.close_group(chosen, tol=1e-6)) @ position
 
 
 def expand(unique, operations, merge=MERGE_TOL):
@@ -350,16 +356,6 @@ SITE_STEPS = (0.6, 0.8, 1.1, 1.5, 2.0, 2.5)  # Å: leaving an element: the first
 SITE_SPACING = 0.55     # Å, are this far apart (beyond the 0.5 Å merge distance)
 
 
-def _stabiliser(operations, x, tol=1e-6):
-    operations = np.asarray(operations)
-    return operations[np.linalg.norm(operations @ x - x, axis=1) < tol]
-
-
-def _fixed_projector(operations):
-    """Projector onto the points all ``operations`` leave fixed."""
-    return np.mean(operations, axis=0)
-
-
 def _directions(free):
     """Unit directions spanning the rows of ``free`` (1, 2 or 3 orthonormal
     vectors): both signs, 72 angles in a plane, 200 points on a sphere."""
@@ -389,7 +385,7 @@ def free_parameters(name, position, tol=1e-6):
     axis and r, the signed distance from it within the plane; along any other
     axis r; otherwise a, b.  r points towards the atom (r ≥ 0)."""
     x = np.asarray(position, float)
-    fixed = _fixed_projector(_stabiliser(pg.standard_operations(name), x, tol))
+    fixed = fixed_projector(stabiliser(pg.standard_operations(name), x, tol))
     values, vectors = np.linalg.eigh((fixed + fixed.T) / 2)
     free = vectors[:, values > 0.5].T                       # rows: orthonormal basis
     axes = np.eye(3)
@@ -422,75 +418,83 @@ def free_parameters(name, position, tol=1e-6):
     return [('a', free[0]), ('b', free[1])]
 
 
-def site_choices(name, position):
-    """Every kind of site of group ``name`` (standard frame) for an atom at
-    ``position``: on the centre, an axis or a plane, or general.  Each choice
-    moves the atom as little as possible: onto the nearest such element, or
-    off its present one within the target element, outwards, until its images
-    are SITE_SPACING apart (so that the 0.5 Å snapping keeps it there)."""
+@cache
+def _element_classes(name):
+    """The symmetry elements of group ``name``, equivalent ones together:
+    [(kind, [projector onto each element])], with the centre and all space."""
     ops = pg.standard_operations(name)
-    x = np.asarray(position, float)
     headers = {int(i): header.lstrip('0123456789')
                for header, members in pg.labelled_classes(name) for i in members}
-    # elements: (projector, name); each operation's fixed space, the centre, all space
-    elements = []
-    for k, g in enumerate(ops[1:], 1):
-        powers, h = [np.eye(3)], g
-        while not np.allclose(h, np.eye(3), atol=1e-9):
-            powers.append(h)
-            h = h @ g
-        elements.append((np.mean(powers, axis=0), headers[k]))
-    # after the operations, so that the axis of C3v is 'C3', not 'centre'
-    elements += [(_fixed_projector(ops), 'centre'), (np.eye(3), 'general')]
-    # one class per set of equivalent elements; the member nearest to x
-    classes = []
-    for p, label in elements:
-        if any(np.allclose(p, q, atol=1e-9) for c in classes for q, _ in c):
-            continue
-        members = [(g @ p @ g.T, label) for g in ops]
-        unique = []
-        for q, lab in members:
-            if not any(np.allclose(q, r, atol=1e-9) for r, _ in unique):
-                unique.append((q, lab))
-        classes.append(unique)
-    here = _fixed_projector(_stabiliser(ops, x))
-    choices = []
-    for members in classes:
-        p, label = min(members, key=lambda m: np.linalg.norm(x - m[0] @ x))
-        dim = round(np.trace(p))
-        label = {0: 'centre', 3: 'general'}.get(dim, label)
-        y = p @ x
-        q = _fixed_projector(_stabiliser(ops, y))
-        if round(np.trace(q)) < dim:     # on a smaller element: step off it within p
-            free = np.linalg.eigh(p - q)[1][:, np.linalg.eigh(p - q)[0] > 0.5].T
-            steps = _directions(free if dim < 3 else np.eye(3))    # general: any way
-            y0, y = y, None
-            for length in SITE_STEPS:   # the shortest step whose images are apart
-                fitting = [y0 + length * d for d in steps
-                           if round(np.trace(_fixed_projector(
-                               _stabiliser(ops, y0 + length * d)))) == dim]
-                spaced = [(round(_spacing(z, ops), 6), np.dot(z - y0, x), z) for z in fitting]
-                spaced = [t for t in spaced if t[0] > SITE_SPACING]
-                if spaced:              # widest spacing, then outwards
-                    y = max(spaced, key=lambda t: t[:2])[2]
-                    break
+    # the centre comes last, so that the axis of C3v is 'C3', not 'centre'
+    elements = [(fixed_projector(pg.powers(g)), headers[k]) for k, g in enumerate(ops[1:], 1)]
+    elements += [(fixed_projector(ops), 'centre'), (np.eye(3), 'general')]
+    classes, seen = [], []
+
+    def is_new(projector):
+        if any(np.allclose(projector, q, atol=1e-9) for q in seen):
+            return False
+        seen.append(projector)
+        return True
+
+    for projector, kind in elements:
+        if is_new(projector):
+            images = ops @ projector @ ops.transpose(0, 2, 1)
+            images = [projector] + [p for p in images if is_new(p)]
+            dimension = round(np.trace(projector))
+            classes.append(({0: 'centre', 3: 'general'}.get(dimension, kind), images))
+    return classes
+
+
+def _step_off(y, projector, operations, outwards):
+    """A point near y inside the element of ``projector`` but on no smaller one:
+    the shortest of SITE_STEPS whose images are SITE_SPACING apart, in the
+    direction of the widest spacing, then ``outwards``.  None if there is none."""
+    dimension = round(np.trace(projector))
+    if dimension == 3:
+        free = np.eye(3)
+    else:
+        smaller = fixed_projector(stabiliser(operations, y))
+        values, vectors = np.linalg.eigh(projector - smaller)
+        free = vectors[:, values > 0.5].T
+    directions = _directions(free)
+    for length in SITE_STEPS:
+        best = None
+        for d in directions:
+            z = y + length * d
+            if round(np.trace(fixed_projector(stabiliser(operations, z)))) != dimension:
+                continue
+            key = (round(_spacing(z, operations), 6), round(d @ outwards, 6))
+            if key[0] > SITE_SPACING and (best is None or key > best[0]):
+                best = (key, z)
+        if best is not None:
+            return best[1]
+    return None
+
+
+def site_choices(name, position):
+    """Every kind of site of group ``name`` (standard frame) for an atom at
+    ``position``, the most symmetric first.  Each choice moves the atom as
+    little as possible: onto the nearest such element, or off a smaller one."""
+    ops = pg.standard_operations(name)
+    x = np.asarray(position, float)
+    here = fixed_projector(stabiliser(ops, x))
+    choices = {}
+    for kind, projectors in _element_classes(name):
+        projector = min(projectors, key=lambda p: np.linalg.norm(x - p @ x))
+        y = projector @ x
+        site = fixed_projector(stabiliser(ops, y))
+        if round(np.trace(site)) < round(np.trace(projector)):      # on a smaller element
+            y = _step_off(y, projector, ops, outwards=x)
             if y is None:
                 continue
-        stabiliser = _stabiliser(ops, y)
+        fixing = stabiliser(ops, y)
         orbit = [q for _, q, _, _ in expand([(None, y)], ops)]
         perms = permutations(orbit, ['X'] * len(orbit), ops, 1e-6)
-        choices.append(Site(
-            element=label, site_group=pg.name_group(np.array(stabiliser)),
-            count=len(orbit),
-            irreps=disp.decompose(name, ops, perms, range(len(orbit))),
-            position=y,
-            current=bool(np.allclose(_fixed_projector(stabiliser), here, atol=1e-9)
-                         and np.linalg.norm(y - x) < 1e-9)))
-    # one entry per (element kind, site group), the most symmetric first
-    seen, out = set(), []
-    for c in sorted(choices, key=lambda c: (c.count, not c.current)):
-        key = (c.element, c.site_group, c.count)
-        if key not in seen:
-            seen.add(key)
-            out.append(c)
-    return out
+        current = (np.linalg.norm(y - x) < 1e-9
+                   and np.allclose(fixed_projector(fixing), here, atol=1e-9))
+        choice = Site(kind, pg.name_group(fixing), len(orbit),
+                      disp.decompose(name, ops, perms, range(len(orbit))), y, bool(current))
+        key = (kind, choice.site_group, choice.count)
+        if key not in choices or (choice.current and not choices[key].current):
+            choices[key] = choice
+    return sorted(choices.values(), key=lambda c: (c.count, not c.current))

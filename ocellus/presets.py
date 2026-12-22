@@ -3,12 +3,13 @@ from math import cos, pi, sin, sqrt
 
 import numpy as np
 
+from . import pointgroups as pg
 from .elements import Atom
 
 
-def _rotate_z(v, angle):
-    c, s = cos(angle), sin(angle)
-    return [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]]
+def _c3():
+    """The rotations of C3 about z."""
+    return pg.powers(pg.proper_rotation(pg.Z_AXIS, 3))
 
 
 def water():
@@ -18,7 +19,7 @@ def water():
 
 def ammonia():
     return [Atom('N', None, [0, 0, 0.1162])] + [
-        Atom('H', None, _rotate_z([0.9377, 0, -0.2711], 2 * pi * k / 3)) for k in range(3)]
+        Atom('H', None, r @ [0.9377, 0, -0.2711]) for r in _c3()]
 
 
 def methane():
@@ -30,7 +31,7 @@ def methane():
 def ch3d():
     """The example of Qray's input-examples.md (C3v; Td only to 4e-5 Å)."""
     return [Atom('C'), Atom('H', 2, [0, 0, 1.09])] + [
-        Atom('H', None, _rotate_z([1.0277, 0, -0.3633], 2 * pi * k / 3)) for k in range(3)]
+        Atom('H', None, r @ [1.0277, 0, -0.3633]) for r in _c3()]
 
 
 def benzene():

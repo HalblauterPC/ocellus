@@ -24,8 +24,6 @@ class Theme:
     active: str             # checked buttons
     outline: str            # rims of balls and sticks
     muted: str              # secondary text
-    rule: str               # separators, hover borders
-    grid: str               # table grid lines
     accent: str             # selection and hover rings
     selection: str          # selected table rows
     error: str
@@ -40,7 +38,7 @@ LIGHT = Theme(       # cream paper, black ink
     name='light', paper=(246, 241, 230), grain=1.0,
     window='#f4efe5', card='#fbf8f1', bar='#efe9dd', ink='#1d1b18', border='#8c8273',
     line='#e0d8c8', hover='#e9e2d4', active='#ded4c1',
-    outline='#151515', muted='#5d5444', rule='#b9ad94', grid='#e6dfcf', accent='#2f6fde',
+    outline='#151515', muted='#5d5444', accent='#2f6fde',
     selection='#dbe6fb', error='#b5241f', plane_fill=(38, 64, 104, 78),
     plane_grid=(12, 22, 40, 70), axis='#1d2a3a', axis_marker='#f2c14e', marker='#fbf7ee',
 )
@@ -49,7 +47,7 @@ DARK = Theme(        # warm charcoal paper, soft borders, off-white ink
     name='dark', paper=(31, 30, 28), grain=0.6,
     window='#1f1e1c', card='#252421', bar='#1b1a18', ink='#e6e1d6', border='#6a645a',
     line='#34312d', hover='#2e2c29', active='#3a3732',
-    outline='#0d0c0b', muted='#9c968a', rule='#55504a', grid='#34322e', accent='#7aa2f7',
+    outline='#0d0c0b', muted='#9c968a', accent='#7aa2f7',
     selection='#2f3a52', error='#e0675f', plane_fill=(150, 180, 230, 55),
     plane_grid=(200, 215, 240, 45), axis='#c8d3e2', axis_marker='#e3b341', marker='#2a2926',
 )

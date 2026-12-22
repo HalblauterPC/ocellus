@@ -205,14 +205,8 @@ class Molecule:
         ops = pg.standard_operations(self.locked_group)
         position = np.asarray(position, float)
         if np.linalg.norm(position) < self.CENTRE_SNAP:
-            return self._onto_centre(ops, position)
+            return sym.fixed_projector(ops) @ position
         return sym.project_to_site(position, ops, self.SNAP)
-
-    @staticmethod
-    def _onto_centre(ops, x):
-        """x projected onto what every operation fixes: the centre point, or the
-        axis (Cn, Cnv) or plane (Cs) when the group has no fixed point."""
-        return np.mean(ops, axis=0) @ x
 
     def add_atom(self, atom):
         """Add an atom (in locked mode: its orbit).  Returns the new atom's index,
@@ -299,8 +293,7 @@ class Molecule:
         displacement mode: its reference site), as a function of a position."""
         centre, ops, _ = self._symmetry()
         anchor = (self.reference if self.displacing else self.atoms)[i].position - centre
-        fixing = [g for g in ops if np.linalg.norm(g @ anchor - anchor) < sym.MERGE_TOL * 10]
-        projector = np.mean(fixing, axis=0)
+        projector = sym.fixed_projector(sym.stabiliser(ops, anchor, 10 * sym.MERGE_TOL))
         return lambda position: centre + projector @ (np.asarray(position, float) - centre)
 
     def grab(self, indices):
@@ -353,14 +346,10 @@ class Molecule:
         centre, ops, _ = self._symmetry()
         x = np.asarray(position, float) - centre
         if len(ops) > 1 and np.linalg.norm(x) < self.CENTRE_SNAP:
-            return centre + self._onto_centre(ops, x)
+            return centre + sym.fixed_projector(ops) @ x
         candidates = []          # (dimension of the element, distance, point)
         for g in ops[1:]:
-            powers, h = [np.eye(3)], g
-            while not np.allclose(h, np.eye(3), atol=1e-6) and len(powers) < 2 * pg.MAX_AXIS_ORDER:
-                powers.append(h)
-                h = h @ g
-            projector = np.mean(powers, axis=0)      # onto the points g leaves fixed
+            projector = sym.fixed_projector(pg.powers(g))
             y = projector @ x
             candidates.append((round(float(np.trace(projector))), float(np.linalg.norm(x - y)), y))
         if not candidates:
@@ -502,16 +491,15 @@ class Molecule:
 
     def _unique_atoms_in_frame(self):
         """(unique atoms (copies), positions of all atoms) in the standard frame
-        of the current group; without a valid group every atom is unique, and
-        the frame is only centred."""
+        of the current group."""
         if self.locked_group and not self.displacing:
             return [copy.deepcopy(a) for a in self.unique_atoms], self.positions
         if not self.atoms:
             return [], self.positions
-        result = self.analysis()
-        if result.perms is None:
-            coords = self.positions - self.positions.mean(0)
-            return [a.moved_to(x) for a, x in zip(self.atoms, coords)], coords
+        return self._in_frame_of(self.analysis())
+
+    def _in_frame_of(self, result):
+        """_unique_atoms_in_frame for ``result``, an analysis of the present atoms."""
         coords = standard_coordinates(self.positions, result)
         return [self.atoms[u].moved_to(coords[u]) for u in result.unique], coords
 
@@ -550,8 +538,7 @@ class Molecule:
 
     def _lock_into(self, result):
         """Lock the group of ``result`` (an analysis of the current atoms)."""
-        coords = standard_coordinates(self.positions, result)
-        self.unique_atoms = [self.atoms[u].moved_to(coords[u]) for u in result.unique]
+        self.unique_atoms, coords = self._in_frame_of(result)
         self.locked_group, self.chosen_group, self.frame_index = result.description_group, None, 0
         self._expand()
         self._renumber(coords, reach=self.SNAP)
@@ -713,13 +700,14 @@ class Molecule:
         return True
 
     def is_fixed(self, i):
-        """Atom i is fixed; locked, also an image of a fixed atom (the orbit
-        moves as one).  Free, atoms move one by one."""
-        if i in self.fixed:
-            return True
-        if not self.locked_group or self.displacing:
-            return False
-        return self.image_of[i][0] in {self.image_of[j][0] for j in self.fixed}
+        return i in self.all_fixed()
+
+    def all_fixed(self):
+        """The fixed atoms; locked, with their images (an orbit moves as one)."""
+        if not self.fixed or not self.locked_group or self.displacing:
+            return set(self.fixed)
+        orbits = {self.image_of[j][0] for j in self.fixed}
+        return {i for i, (k, _) in enumerate(self.image_of) if k in orbits}
 
     # ------------------------------------------------------------------ relax
     def relax(self):
@@ -880,8 +868,7 @@ class Molecule:
     # ----------------------------------------------------------------- export
     def unique_atom_block(self):
         """(description group, [(label, position)]) in the group's standard frame."""
-        if self.locked_group and not self.displacing:
-            return self.locked_group, [(a.label, a.position) for a in self.unique_atoms]
-        result = self.analysis()
-        coords = standard_coordinates(self.positions, result)
-        return result.description_group, [(self.atoms[u].label, coords[u]) for u in result.unique]
+        atoms, _ = self._unique_atoms_in_frame()
+        locked = not self.displacing and self.locked_group
+        return (locked or self.analysis().description_group,
+                [(a.label, a.position) for a in atoms])
