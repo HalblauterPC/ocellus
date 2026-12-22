@@ -2,8 +2,8 @@
 
 Positions are rows of an (n, 3) array, relative to the symmetry centre (the
 centroid, which every operation fixes).  Atoms are told apart by their labels:
-Atom.electronic_label for the electronic group, Atom.label for the description
-group (Qray plan question 12).
+Atom.electronic_label for the electronic group, Atom.label (with the isotope)
+for the description group.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import numpy as np
 from . import displacement as disp
 from . import pointgroups as pg
 
-# Plan question 11: with the group given, coinciding images merge; images that
-# nearly coincide are input errors.  Qray has not fixed these numbers yet.
+# Reading unique atoms with a given group: images that coincide are one atom;
+# images that nearly coincide are an error in the input.
 MERGE_TOL = 1e-3    # Å: an atom this close to a symmetry element lies on it
 NEAR_MISS = 0.5     # Å: two distinct nuclei this close are an input error
 
@@ -343,7 +343,7 @@ def close_pairs(positions, limit=NEAR_MISS):
 # ------------------------------------------------------------------- sites
 @dataclass
 class Site:
-    """A kind of site an orbit can take in a group (Paul's site drop-down)."""
+    """A kind of site an orbit can take in a group."""
     element: str            # 'centre', 'C3', 'σv', 'C2′', 'general', ...
     site_group: str
     count: int              # atoms in the orbit
@@ -380,10 +380,12 @@ def free_parameters(name, position, tol=1e-6):
     """The coordinates an atom at ``position`` (standard frame of group
     ``name``) can change without leaving its site: [(name, unit vector)], an
     orthonormal basis of the space its site group fixes; a coordinate's value
-    is vector · position.  Names: Cartesian where the site allows it (axis z,
-    plane xz: x and z); on a plane holding a Cartesian axis but no other, that
-    axis and r, the signed distance from it within the plane; along any other
-    axis r; otherwise a, b.  r points towards the atom (r ≥ 0)."""
+    is vector · position.  Names:
+
+    - x, y, z where the site allows it (the z axis: z; the xz plane: x and z)
+    - r along any other axis, and in a plane with one Cartesian axis the distance
+      from that axis; r points towards the atom (r ≥ 0)
+    - a, b in any other plane"""
     x = np.asarray(position, float)
     fixed = fixed_projector(stabiliser(pg.standard_operations(name), x, tol))
     values, vectors = np.linalg.eigh((fixed + fixed.T) / 2)

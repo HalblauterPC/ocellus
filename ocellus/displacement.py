@@ -4,7 +4,7 @@ A displacement d (one 3-vector per atom) transforms under an operation g with
 atom permutation p (g x_i = x_p(i)) as (T(g) d)_p(i) = g d_i.  The irreps of
 this representation, restricted to one orbit, are what the orbit's atoms can
 do: each totally symmetric component is a coordinate that keeps the group, the
-others lower it (Qray plan question 8).
+others lower it.
 """
 from __future__ import annotations
 

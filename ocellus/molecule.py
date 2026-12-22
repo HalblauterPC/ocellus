@@ -59,7 +59,7 @@ class Molecule:
         self.irrep_choice: dict[int, str | None] = {}   # reference orbit -> irrep
         self.constraints: list[tuple[int, ...]] = []    # kept measurements (atom indices)
         self.groups: list[tuple[int, ...]] = []         # atoms that move rigidly together
-        self.fixed: list[int] = []                      # atoms that never move (with orbits)
+        self.fixed: list[int] = []                      # atoms that never move
         self._reference_result = None
         self.listeners = []                     # called with reanalysed: bool
         self.renumber_listeners = []            # called with a function: old indices -> new
@@ -306,10 +306,9 @@ class Molecule:
         return Grabbed(free, held, self._marks())
 
     def move_grabbed(self, grabbed, delta, live=False, in_irrep=None):
-        """Shift grabbed atoms rigidly by ``delta``: their distances stay.  Locked,
-        each orbit moves once (by its first grabbed atom) and the images follow;
-        displacing, as the lock or ``in_irrep`` says.  Returns the grabbed atoms'
-        indices afterwards (locked orbits may grow or shrink)."""
+        """Shift grabbed atoms rigidly by ``delta``.  Locked, the images follow;
+        displacing, the irrep lock or ``in_irrep`` restricts the shift.  Returns
+        the grabbed atoms' indices afterwards (locked orbits may grow or shrink)."""
         delta = np.asarray(delta, float)
         indices = [i for i, _, _ in grabbed.free]
         held = [i for i, _, _ in grabbed.held]
@@ -420,7 +419,7 @@ class Molecule:
     def choose_group(self, name):
         """Describe the geometry in ``name`` (build mode): if the atoms fit it
         within the tolerance they are snapped into it (and stay locked if they
-        were); else the Qray block is read in ``name`` (force_group).
+        were); else the geometry block is read in ``name`` (force_group).
         Returns how far the atoms moved (Å)."""
         if self.displacing:
             self.chosen_group, self.frame_index = name, 0
@@ -449,8 +448,8 @@ class Molecule:
         return self.force_group(name)
 
     def force_group(self, name):
-        """Read the unique atoms of the current Qray block in group ``name`` and
-        lock it, as Qray would read the block with another ``group`` line: each
+        """Read the unique atoms of the current geometry block in group ``name``
+        and lock it, as if the block's ``group`` line had been changed: each
         unique atom whose images come closer than SNAP is snapped onto the
         element, the orbits are expanded, and a unique atom closer than SNAP to
         an image of an earlier one (same label) is dropped.
@@ -711,14 +710,11 @@ class Molecule:
 
     # ------------------------------------------------------------------ relax
     def relax(self):
-        """Pseudo-optimise under symmetry with the rules of thumb in
-        ``chemistry`` (bonds by valence, Pauling bond orders, ideal angles,
-        flat double bonds, a push between atoms far apart in the graph).  Kept
-        constraints and the distances inside groups stay (stiffly).  All
-        orbits move along the totally symmetric displacements of the current
-        group, so it stays; fixed atoms' orbits are held.  The solver takes the
-        smallest move that meets the targets, so a second Relax does nothing.
-        Returns the largest distance an atom moved (Å)."""
+        """Pseudo-optimise with the rules of thumb in ``chemistry``.  Only totally
+        symmetric displacements are allowed, so the group stays.  Kept
+        constraints and distances inside groups are held stiffly, fixed atoms
+        (locked: with their images) exactly.  Returns the largest distance an
+        atom moved (Å)."""
         result = self.analysis()
         if result.perms is None or not self.atoms:
             return 0.0

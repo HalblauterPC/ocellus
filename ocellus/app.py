@@ -220,7 +220,7 @@ class MainWindow(QMainWindow):
         self.image_actions = {}
         self._shown_style = style if style != 'hidden' else 'faded'
         for key, text in IMAGE_STYLES.items():
-            action = self._menu_action(  # U on the checked entry switches back
+            action = self._menu_action(  # 4 on the checked entry switches back
                 menu, text, lambda _=False, k=key: self._image_style_chosen(k),
                 IMAGE_SHORTCUTS.get(key), checkable=True, checked=key == style, on_trigger=True)
             styles.addAction(action)

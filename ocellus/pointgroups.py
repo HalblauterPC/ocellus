@@ -1,16 +1,15 @@
 """Point groups as sets of 3×3 orthogonal matrices.
 
-Operations act on column vectors: x' = R x.  The standard orientation is
-origami's (decision D66), which Qray uses (plan question 9):
+Operations act on column vectors: x' = R x.  Every group has one
+standard orientation, with the symmetry elements along x, y, z where possible:
 
 - principal axis along z; Cnv: one σv is the xz plane; Dn, Dnh, Dnd: one C2' along x;
   Cs: the mirror is the xy plane;
 - T, Td, Th, O, Oh: C2 (or C4) axes along x, y, z and a C3 along (1, 1, 1);
 - I, Ih: C2 axes along x, y, z and a C5 along (0, 1, φ).
 
-``tests/test_oracles.py`` checks every group against origami's generators.
 Irreducible representations are real here: a pair of complex-conjugate irreps
-is merged into one real E (origami keeps them apart as 1E, 2E).
+is merged into one real E.
 """
 from __future__ import annotations
 
@@ -422,7 +421,8 @@ def conjugacy_classes(name):
 
 @cache
 def character_table(name):
-    """Real irreps of ``name`` with Mulliken labels (Burnside–Dixon algorithm)."""
+    """Real irreps of ``name`` with Mulliken labels, by Burnside's method:
+    the characters are the common eigenvectors of the class multiplication matrices."""
     ops = standard_operations(name)
     order = len(ops)
     table, inverse, class_of, representatives = _group_structure(name)
@@ -620,7 +620,7 @@ def _plane_kind(name, normals):
         return 'h'
     if name.endswith('d'):
         return 'd'
-    return 'v' if any(_along(n, Y_AXIS) for n in normals) else 'd'    # σv = xz (D66)
+    return 'v' if any(_along(n, Y_AXIS) for n in normals) else 'd'    # σv = xz
 
 
 def _c2_kind(name, axes):
@@ -656,7 +656,7 @@ def irrep_functions(name, irrep):
     """Which of x, y, z and Rx, Ry, Rz transform as ``irrep``, e.g. '(x, y)', 'Rz'.
 
     By the projection operator P = Σ χ(g) g; the standard frame aligns the
-    irrep bases with x, y, z (origami D66/D67), so each function lands in one irrep.
+    irrep bases with x, y, z, so each function lands in one irrep.
     """
     ops = standard_operations(name)
     vector = sum(c * g for c, g in zip(irrep.characters, ops))

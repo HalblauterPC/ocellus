@@ -41,9 +41,8 @@ def noisy_methane(noise, seed=3):
 @pytest.mark.parametrize('noise,tol', [(0.005, 0.02), (0.005, 0.2), (0.01, 0.05),
                                        (0.015, 0.1), (0.03, 0.15)])
 def test_noisy_methane_is_td_from_a_tolerance_on(noise, tol):
-    """Found 2026-12-22: noisy input was never Td and crashed at loose
-    tolerances (the operations did not close).  Exact operations now come
-    from the atom permutations; the group is Td once tol covers the noise."""
+    """Td once the tolerance covers the noise: the exact operations come from
+    the atom permutations, so they close at any tolerance."""
     m = molecule(noisy_methane(noise))
     m.set_tolerance(tol)
     assert m.analysis().description_group == 'Td'
@@ -60,8 +59,8 @@ def test_noisy_detection_never_crashes():
             assert m.analysis().description_group in pg.group_names()
 
 
-# Forcing reads the unique atoms in the new group (as Qray reads a block with
-# another group line).  Orbit sizes by hand: |G| / |site group|.
+# Forcing reads the unique atoms in the new group (as if the block's
+# group line had been changed).  Orbit sizes by hand: |G| / |site group|.
 def test_force_reads_the_unique_atoms_in_the_new_group():
     """Water's block in Oh: O at the origin (site Oh: 48/48 = 1).  H at
     (0, 0.7572, 0.5865) is 0.12 Å from the plane y = z, its image 0.24 Å away,
@@ -74,8 +73,8 @@ def test_force_reads_the_unique_atoms_in_the_new_group():
 
 
 def test_cuboctahedron_from_oh_to_ih():
-    """Paul (2026-12-21): H12 in Oh to Ih froze.  The unique H (1, 1, 0) is
-    within 0.5 Å of the image across an Ih C5 axis, so it snaps onto it: an
+    """H12 from Oh to Ih.  The unique H (1, 1, 0) is within
+    0.5 Å of the image across an Ih C5 axis, so it snaps onto it: an
     icosahedron (12 H at one radius, each with 5 nearest neighbours)."""
     corners = {tuple(a * b for a, b in zip(p, s)) for p in itertools.permutations((1, 1, 0))
                for s in itertools.product((1, -1), repeat=3)}
@@ -313,7 +312,7 @@ def test_group_move_locked_moves_each_orbit_once():
 
 
 def test_centre_snaps_within_a_sphere():
-    """Paul (2026-12-21): setting an atom to the centre was almost impossible."""
+    """An atom drawn near the centre snaps onto it."""
     m = molecule([])
     m.choose_group('Td')
     m.add_atom(Atom('C', None, [0.2, 0.15, -0.25]))          # 0.36 Å from the centre
@@ -326,7 +325,7 @@ def test_centre_snaps_within_a_sphere():
 
 
 def test_images_closer_than_half_an_angstrom_merge():
-    """Paul (2026-12-22): no clusters of images around an axis.  0.2 Å off the
+    """No clusters of images around an axis.  0.2 Å off the
     C3 axis the images are 0.2·√3 = 0.35 Å apart: the atom snaps onto the axis."""
     m = molecule([])
     m.choose_group('C3v')
@@ -340,7 +339,7 @@ def test_images_closer_than_half_an_angstrom_merge():
 
 
 def test_free_mode_merges_close_atoms():
-    """Paul (2026-12-22): merging atoms in free mode was too hard."""
+    """An atom put close to one of the same kind merges with it."""
     m = molecule(presets.water())
     n = len(m.atoms)
     assert m.add_atom(Atom('H', None, m.atoms[1].position + [0.3, 0, 0])) == 1   # merged

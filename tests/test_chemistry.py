@@ -103,7 +103,7 @@ def test_symmetry_averages_kekule_bonds_in_benzene():
 
 @pytest.mark.parametrize('name', list(presets.PRESETS))
 def test_second_relax_moves_nothing(name):
-    """Paul (2026-12-22): repeated Relax made the numbers creep."""
+    """A second Relax changes nothing."""
     m = Molecule()
     m.set_atoms(presets.PRESETS[name]())
     m.relax()

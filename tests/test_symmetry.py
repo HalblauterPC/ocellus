@@ -127,7 +127,7 @@ def test_infinite_group_choices(atoms, highest, default, choices):
 
 
 def test_lone_atom_takes_non_abelian_groups():
-    """Paul (2026-12-21): one atom at the centre fell back from Td to D2h."""
+    """One atom at the centre can be described in any group."""
     m = Molecule()
     m.add_atom(Atom('C', position=[0.0, 0.0, 0.0]))
     for name in ('Td', 'Oh', 'Ih', 'C3v'):
@@ -155,7 +155,7 @@ def test_free_mode_export():
     assert 'group C3v' in text and '1.0277' in text and '-0.3633' in text
 
 
-# Site choices (Paul's site drop-down).  Orbit sizes by hand: |G| / |site group|.
+# Site choices.  Orbit sizes by hand: |G| / |site group|.
 def test_site_choices_of_ammonia_h():
     from ocellus import symmetry as sym
     choices = sym.site_choices('C3v', np.array([0.9377, 0, -0.3873]))

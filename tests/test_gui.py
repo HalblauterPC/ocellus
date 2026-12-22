@@ -292,7 +292,7 @@ def test_hints_one_command_per_line(window):
 
 
 def test_edit_the_qray_block(window):
-    """Paul (2026-12-22): edit the block, Enter applies it."""
+    """Enter applies the edited block."""
     window.load_preset('Water (C2v)')
     block = window.panel.qray_block
     text = 'geometry {\n  group C3v\n  N  0 0 0.1\n  H  0.94 0 -0.27\n}\n'
@@ -312,7 +312,7 @@ def test_edit_the_qray_block(window):
 
 
 def test_constraint_list(window):
-    """Paul (2026-12-22): keep a measurement; Enter on it sets only that one."""
+    """Keep a measurement; Enter on it sets only that one."""
     window.load_preset('Water (C2v)')
     molecule, panel, canvas = window.molecule, window.panel, window.canvas
     canvas.set_selection([0, 1])
@@ -338,7 +338,7 @@ def test_constraint_list(window):
 
 
 def test_atom_numbers_contrast_with_the_ball(window):
-    """Paul (2026-12-22): numbers were white on white H in dark mode."""
+    """Readable on every ball, also on white H in dark mode."""
     canvas = window.canvas
     for theme in (LIGHT, DARK):
         window.apply_theme(theme)
@@ -346,8 +346,8 @@ def test_atom_numbers_contrast_with_the_ball(window):
         assert canvas.number_color('O', False).lightness() > 180       # light on red
 
 
-def test_image_style_shortcuts_and_u_toggles(window):
-    """Paul (2026-12-22): U only switched on; keys 1-4 for the styles."""
+def test_image_style_shortcuts(window):
+    """Keys 1-4 choose the image style; 4 again switches back."""
     actions = window.image_actions
     assert [actions[k].shortcut().toString() for k in ('faded', 'translucent', 'same', 'hidden')] \
         == ['1', '2', '3', '4']
@@ -355,12 +355,12 @@ def test_image_style_shortcuts_and_u_toggles(window):
     assert window.canvas.show['images'] == 'translucent'
     actions['hidden'].trigger()
     assert window.canvas.show['images'] == 'hidden' and actions['hidden'].isChecked()
-    actions['hidden'].trigger()                                         # U again: back
+    actions['hidden'].trigger()                                         # 4 again: back
     assert window.canvas.show['images'] == 'translucent' and actions['translucent'].isChecked()
 
 
 def test_site_menu_moves_the_orbit(window):
-    """Paul (2026-12-22): change an orbit's site from the table."""
+    """Change an orbit's site from the table."""
     window.load_preset('Ammonia (C3v)')
     molecule, panel = window.molecule, window.panel
     assert molecule.lock(True)
@@ -376,7 +376,7 @@ def test_site_menu_moves_the_orbit(window):
 
 
 def test_right_click_menu_and_relax_button(window):
-    """Paul (2026-12-22): right click: arrows, group, fix; Relax in the toolbar."""
+    """Right click: arrows, group, fix; Relax in the toolbar."""
     window.load_preset('Water (C2v)')
     molecule, canvas = window.molecule, window.canvas
     menu = window.atom_menu(1, QtCore.QPointF(10, 10))
@@ -430,7 +430,7 @@ def test_drag_along_the_x_arrow(window):
 
 
 def test_ctrl_drag_turns_the_view_in_the_screen_plane(window):
-    """Paul (2026-12-22): ctrl+drag in the view mode turns in the plane."""
+    """Ctrl+drag in the view mode turns in the plane."""
     qt_test = pytest.importorskip('PySide6.QtTest').QTest
     window.load_preset('Water (C2v)')
     canvas = window.canvas
@@ -461,7 +461,7 @@ def test_clip_half_plane_by_hand():
 
 
 def test_no_black_sticks_seen_from_the_side(window):
-    """Paul (2026-12-22): sticks half filled black at some angles.  A stick in
+    """No stick is half filled black at any angle.  A stick in
     the screen plane has a round end of zero width, on which Qt's path booleans
     failed.  Ferrocene drawn in D5d and seen onto the mirror plane holding a C and
     its H has such sticks; every visible stick half must show its atom's colour
@@ -511,7 +511,7 @@ def figure_pixels(canvas):
 
 @pytest.mark.parametrize('style', ['faded', 'translucent'])
 def test_svg_figure_is_vector_and_cropped(window, tmp_path, style):
-    """Paul (2026-12-21): SVG/PDF export.  Vector only: no embedded bitmap,
+    """SVG/PDF export.  Vector only: no embedded bitmap,
     also for translucent images (on screen they are bitmap layers)."""
     import xml.etree.ElementTree as ET
     window.load_preset('Ferrocene, staggered (D5d)')
@@ -564,7 +564,7 @@ def test_figure_menu_entry_writes_the_file(window, tmp_path, monkeypatch):
 
 
 def test_lock_icon_is_in_the_ink_colour(window):
-    """Paul (2026-12-22): the lock symbol black/white, not the yellow emoji."""
+    """The padlock takes the theme's colour."""
     from ocellus.theme import DARK
     for theme in (window.theme, DARK):
         window.apply_theme(theme)
@@ -577,7 +577,7 @@ def test_lock_icon_is_in_the_ink_colour(window):
 
 @pytest.mark.parametrize('suffix', ['png', 'jpg'])
 def test_raster_figure_is_three_times_the_crop(window, tmp_path, suffix):
-    """Paul (2026-12-22): PNG/JPG next to SVG/PDF.  3x the cropped size;
+    """PNG/JPG next to SVG/PDF.  3x the cropped size;
     PNG keeps a transparent background, JPG is white."""
     window.load_preset('Water (C2v)')
     canvas = window.canvas
@@ -597,7 +597,7 @@ def test_raster_figure_is_three_times_the_crop(window, tmp_path, suffix):
 
 
 def test_atom_list_shows_free_parameters_when_locked(window):
-    """Paul (2026-12-21): the free parameters as an alternative to x/y/z."""
+    """The free parameters as an alternative to x/y/z."""
     window.load_preset('Ammonia (C3v)')
     molecule, panel = window.molecule, window.panel
     molecule.lock(True)

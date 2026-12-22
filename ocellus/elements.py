@@ -1,4 +1,4 @@
-"""Atoms: element data, Qray atom labels and the ``Atom`` record."""
+"""Atoms: element data, atom labels and the ``Atom`` record."""
 from __future__ import annotations
 
 import colorsys
@@ -24,7 +24,7 @@ COVALENT_RADIUS = dict(zip(SYMBOLS, [
     1.80, 1.69]))     # Cordero's table ends at Cm
 
 # Ball colours.  Main-group non-metals keep the usual CPK colours; the rest
-# follows a system (Paul's wish): halogens from green fluorine to violet iodine,
+# follows a system: halogens from green fluorine to violet iodine,
 # noble gases in the colours of their discharge lamps, metals grey with more blue
 # further right in the table and darker further down, copper and silver as such.
 CPK = {'H': '#f2f2f0', 'C': '#a8a8a8', 'N': '#3f6fd0', 'O': '#b5241f', 'P': '#f08a2a',
@@ -83,7 +83,7 @@ def colors(element):
 # Hydrogen isotopes with symbols of their own; written back as H(2), H(3).
 ISOTOPE_SYMBOLS = {'D': 2, 'T': 3}
 
-# Qray atom labels (plan question 11): element, optional mass number in
+# Atom labels: element, optional mass number in
 # brackets, optional '*' for a ghost atom (basis functions, no nucleus).
 LABEL_RE = re.compile(r'^([A-Za-z]{1,2})(?:\((\d+)\))?(\*)?$')
 
@@ -153,7 +153,7 @@ class Atom:
     element: str
     isotope: int | None = None     # mass number; None = most abundant isotope
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))   # Å
-    ghost: bool = False            # basis functions without a nucleus (Qray: H*)
+    ghost: bool = False            # basis functions without a nucleus (label H*)
 
     def __post_init__(self):
         self.position = np.asarray(self.position, float).copy()
@@ -165,7 +165,7 @@ class Atom:
 
     @property
     def label(self):
-        """Full Qray label: tells apart everything the description group must."""
+        """Full label: tells apart everything the description group must."""
         return format_label(self.element, self.isotope, self.ghost)
 
     @property

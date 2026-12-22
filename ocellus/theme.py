@@ -194,8 +194,7 @@ QToolButton#section:hover {{ color: {t.ink}; }}
 
 
 def lock_pixmap(color, size=16, ratio=2.0):
-    """A padlock in one colour (the emoji is always yellow): a shackle arc
-    over a rounded body with a keyhole cut out."""
+    """A padlock in one colour: an arc over a rounded body with a keyhole."""
     pixmap = QPixmap(round(size * ratio), round(size * ratio))
     pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.transparent)

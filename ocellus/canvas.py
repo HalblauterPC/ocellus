@@ -1,7 +1,8 @@
 """3D view of the molecule, drawn with QPainter in a flat paper style.
 
 Everything drawn is a primitive (depth, layer, draw function); primitives are
-painted back to front, so atoms, bonds, planes and axes overlap correctly.
+painted back to front, so atoms, bonds, planes and axes overlap correctly.  At
+equal depth the higher layer is on top.
 """
 from __future__ import annotations
 
@@ -26,6 +27,9 @@ from .shapes import (
 )
 from .theme import LIGHT
 from .viewcube import ViewCube, draw_triad
+
+# layers: what is on top at equal depth
+PLANES, AXES, STICKS, BALLS, MARKERS, ARROWS = range(6)
 
 HINTS = {
     'rotate': 'drag: rotate · ctrl-drag: turn in the screen plane · shift/middle-drag: pan'
@@ -327,7 +331,7 @@ class Canvas(QWidget):
                                  if result.orbit[i] in orbits and i not in self.selection}
         hidden = self.hidden_atoms()
         self._pinned = self.molecule.all_fixed()
-        prims = [(depth[i], 2, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
+        prims = [(depth[i], BALLS, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
                  for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
             prims += self._displacement_primitives(screen)
@@ -393,7 +397,7 @@ class Canvas(QWidget):
                 else:
                     draw_half(painter)
 
-        return [(d, 1, lambda p, k=k: draw(p, k)) for k, d in enumerate(depth)]
+        return [(d, STICKS, lambda p, k=k: draw(p, k)) for k, d in enumerate(depth)]
 
     TRANSLUCENT = 0.3   # opacity of translucent symmetry images
 
@@ -510,9 +514,9 @@ class Canvas(QWidget):
         prims = []
         for i in moved:
             r = ball_radius(self.molecule.atoms[i].element) * self.zoom
-            prims.append((ref_depth[i], 0,
+            prims.append((ref_depth[i], PLANES,
                           lambda p, c=ref_screen[i], r=r: self._draw_shadow(p, c, r)))
-            prims.append((top, 4,
+            prims.append((top, ARROWS,
                           lambda p, a=ref_screen[i], b=screen[i]:
                           draw_arrow(p, a, b, QColor(self.theme.error))))
         return prims
@@ -538,7 +542,7 @@ class Canvas(QWidget):
             painter.setBrush(lit)
             painter.setPen(QPen(rim, 1.4, Qt.DashLine))
             painter.drawEllipse(point(c), r, r)
-        return [(d, 2, lambda p, c=c: draw(p, c)) for c, d in zip(screen, depth)]
+        return [(d, BALLS, lambda p, c=c: draw(p, c)) for c, d in zip(screen, depth)]
 
     def _symmetry_primitives(self, result):
         if not any(self.show[key] for key in ('planes', 'axes', 'inversion')):
@@ -560,7 +564,7 @@ class Canvas(QWidget):
                     prims += self._axis_primitives(centre, axis, extent + 0.7)
         if self.show['inversion'] and elements.has_inversion:
             (screen,), (depth,) = self.project(centre)
-            prims.append((depth + 0.01, 3, lambda p: self._draw_inversion(p, screen)))
+            prims.append((depth + 0.01, MARKERS, lambda p: self._draw_inversion(p, screen)))
         return prims
 
     def _plane_primitives(self, centre, normal, extent, opacity=1.0, tiles=8):
@@ -595,7 +599,7 @@ class Canvas(QWidget):
                     painter.setPen(pen)
                     for e0, e1 in border:
                         painter.drawLine(point(e0), point(e1))
-                prims.append((depth[i:i + 2, j:j + 2].mean(), 0, draw))
+                prims.append((depth[i:i + 2, j:j + 2].mean(), PLANES, draw))
         return prims
 
     def _axis_primitives(self, centre, axis, extent, segments=12):
@@ -615,11 +619,11 @@ class Canvas(QWidget):
                 pen.setCapStyle(Qt.FlatCap)
                 painter.setPen(pen)
                 painter.drawLine(point(p0), point(p1))
-            prims.append(((depth[k] + depth[k + 1]) / 2, 0.5, draw))
+            prims.append(((depth[k] + depth[k + 1]) / 2, AXES, draw))
         for k, text in ((0, ''), (segments, label)):
             def marker(painter, at=screen[k], text=text):
                 self._draw_axis_marker(painter, at, n, angle, text)
-            prims.append((depth[k] + 0.02, 3, marker))
+            prims.append((depth[k] + 0.02, MARKERS, marker))
         return prims
 
     def _draw_axis_marker(self, painter, at, n, angle, text, size=9):

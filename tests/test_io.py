@@ -1,4 +1,4 @@
-"""Qray syntax (plan questions 2, 11, 19) and xyz files."""
+"""The Qray format and xyz files."""
 import numpy as np
 import pytest
 
@@ -98,7 +98,7 @@ def test_file_import(tmp_path):
         read_qray('geometry { group C2v, file w.xyz }', base_dir=tmp_path)
 
 
-def test_xyz_carries_qray_labels():
+def test_xyz_carries_full_labels():
     atoms = [Atom('O'), Atom('H', 2, [0, 0.757, 0.587]),
              Atom('H', None, [0, -0.757, 0.587], ghost=True)]
     text = write_xyz(atoms, 'HDO with a ghost')
@@ -132,7 +132,7 @@ def test_xyz_without_comment_line():
     ('Au', 79, 6, 11), ('Hg', 80, 6, 12), ('Pb', 82, 6, 14), ('Rn', 86, 6, 18),
     ('Ra', 88, 7, 2), ('U', 92, 7, 3), ('Cm', 96, 7, 3)])
 def test_heavy_elements(symbol, z, row, column):
-    """Paul (2026-12-22): Au, Rn, Hg were unknown.  Z, row and column from the
+    """Z, row and column from the
     periodic table; f block in group 3."""
     from ocellus.elements import SYMBOLS, parse_label, period_and_group
     assert SYMBOLS.index(symbol) + 1 == z

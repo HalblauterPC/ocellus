@@ -108,7 +108,7 @@ class Panel(QWidget):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(14, 8, 14, 10)
         self.lock_badge = caption('')
-        self.lock_icon = QLabel()                 # a drawn padlock (the emoji is yellow)
+        self.lock_icon = QLabel()                 # a padlock
         layout.addLayout(self._row(caption('DESCRIPTION GROUP'), None, self.lock_icon,
                                    self.lock_badge))
         self.group_label = QLabel('C1', objectName='group', textFormat=Qt.RichText)
@@ -118,7 +118,7 @@ class Panel(QWidget):
         self.group_button = QToolButton(objectName='groups', popupMode=QToolButton.InstantPopup,
                                         minimumWidth=90)
         self.group_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.group_button.setToolTip('The group the geometry is written in (Qray: group). '
+        self.group_button.setToolTip('The group the geometry is written in. '
                                      'On top: the subgroups that fit; below, by family: any '
                                      'group, to force the atoms into it (this locks)')
         self.group_menu = QMenu(self.group_button)
@@ -484,8 +484,8 @@ class Panel(QWidget):
         return super().eventFilter(watched, event)
 
     def apply_qray_block(self):
-        """Read the edited block as Qray would: with a group line the atoms are
-        the unique ones (locked); without, all atoms.  Errors keep the text."""
+        """Read the edited block: with a group line the atoms are the
+        unique ones (locked); without, all atoms.  Errors keep the text."""
         try:
             geo = read_qray(self.qray_block.toPlainText())
         except ValueError as ex:
@@ -504,13 +504,13 @@ class Panel(QWidget):
 
     def _measure_row(self):
         """Select 2, 3 or 4 atoms: their distance, angle or dihedral; typing a
-        value moves the last-selected atom with its orbit."""
+        value moves the last-selected atom (locked: with its images)."""
         self.measure_row = QWidget()
         self.measure_name = QLabel('', objectName='sub')
         self.measure_value = QLineEdit(maximumWidth=110, alignment=Qt.AlignRight)
         self.measure_value.setValidator(NUMBER)
         self.measure_value.setToolTip('Type a value and press Enter: the last-selected atom\n'
-                                      'moves with its orbit, the group stays')
+                                      'moves; with the lock on, its images follow')
         self.measure_value.returnPressed.connect(self._set_measurement)
         self.measure_unit = QLabel('', minimumWidth=14)
         keep = QPushButton('+ Constraint')

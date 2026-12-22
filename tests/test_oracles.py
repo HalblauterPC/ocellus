@@ -1,9 +1,9 @@
-"""Checks against independent sources (working rules: independent oracles).
+"""Checks against independent sources.
 
 - PySCF's symmetry detection for the electronic group, and for the description
   group with every isotope replaced by an element of its own (PySCF ignores masses).
-- origami's standard orientation (D66): its generators, transcribed from
-  ``origami/lib/src/symmetry/point_groups.cc`` (``known_generators``).
+- The standard orientation of every group: closed from generators written down
+  independently of ``pointgroups``.
 - Export round trips: the exported unique atoms, expanded again, must reproduce
   the original molecule (labelled distances).
 """
@@ -155,9 +155,9 @@ def test_description_group_matches_pyscf(name):
     assert result.highest_description_group == pyscf_group(molecule, True)
 
 
-# --------------------------------------------------------------------- origami
-def origami_generators(name):
-    """Transcription of origami's known_generators (point_groups.cc, D66)."""
+# -------------------------------------------------------- standard orientation
+def generators(name):
+    """Generators of each group in the standard orientation."""
     ez, ex, ey = (0, 0, 1), (1, 0, 0), (0, 1, 0)
     inversion, sigma_h, sigma_xz = -np.eye(3), pg.reflection(ez), pg.reflection(ey)
     c2x, c3_111 = pg.rotation(ex, pi), pg.rotation((1, 1, 1), 2 * pi / 3)
@@ -181,9 +181,9 @@ def origami_generators(name):
 
 
 @pytest.mark.parametrize('name', pg.group_names())
-def test_standard_frame_matches_origami(name):
+def test_standard_orientation(name):
     ours = pg.standard_operations(name)
-    theirs = pg.close_group(origami_generators(name), tol=1e-6)
+    theirs = pg.close_group(generators(name), tol=1e-6)
     assert len(ours) == len(theirs)
     assert all(pg.index_of(theirs, g, 1e-6) >= 0 for g in ours)
 

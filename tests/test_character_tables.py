@@ -1,5 +1,5 @@
 """Character tables against textbook values (F. A. Cotton, Chemical Applications
-of Group Theory, appendix) in origami's standard orientation (σv = xz, C2' = x),
+of Group Theory, appendix) in the standard orientation (σv = xz, C2' = x),
 and the orthogonality relations for every group."""
 import numpy as np
 import pytest

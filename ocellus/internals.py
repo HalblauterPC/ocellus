@@ -1,7 +1,6 @@
 """Internal coordinates and geometry targets solved under symmetry.
 
-One mechanism for setting a measured value once and, later, for a
-symmetry-constrained force field: a list of targets (internal coordinate,
+One mechanism for setting a measured value and for Relax: a list of targets (internal coordinate,
 value, weight) is met in least squares while the geometry moves only along
 totally symmetric displacements, x = x0 + S c.  Such a displacement of a
 symmetric geometry is symmetric itself, so every step keeps the group exactly.
@@ -214,10 +213,10 @@ def solve(positions, basis, targets, contacts=NO_CONTACTS, settled=1e-10,
 
     targets = sorted(targets, key=lambda t: not t.exact)
     n_exact = sum(t.exact for t in targets)
-    big = 1e8                       # exact targets dominate the step halving
+    exact_weight = 1e8      # in the step halving exact targets outweigh the others
 
     def cost(r):
-        return big * (r[:n_exact] @ r[:n_exact]) + r[n_exact:] @ r[n_exact:]
+        return exact_weight * (r[:n_exact] @ r[:n_exact]) + r[n_exact:] @ r[n_exact:]
 
     r = errors(x)
     for _ in range(max_steps):

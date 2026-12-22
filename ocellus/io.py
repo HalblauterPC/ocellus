@@ -1,10 +1,10 @@
 """File formats: xyz and Qray's ``geometry`` block.
 
-Qray conventions (Qray/Claude/plan.md):
-- atom labels: ``C``, isotopes ``H(2)`` (also ``D``, ``T``), ghost atoms ``H*`` (question 11)
+The Qray format:
+- atom labels: ``C``, isotopes ``H(2)`` (also ``D``, ``T``), ghost atoms ``H*``
 - blocks: ``geometry { ... }`` or ``geometry ( ... )``; a newline counts as a comma,
-  empty items mean nothing, ``#`` starts a comment, no ``end`` (question 19)
-- keywords are case-insensitive; errors point to the line (question 2)
+  empty items mean nothing, ``#`` starts a comment, no ``end``
+- keywords are case-insensitive; errors point to the line
 - coordinates in Å
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def read_file(path):
 
 # ----------------------------------------------------------------------- xyz
 def write_xyz(atoms, comment=''):
-    """atoms: list of Atom.  The element column carries the Qray label."""
+    """atoms: list of Atom.  The element column carries the full label."""
     lines = [str(len(atoms)), comment]
     for a in atoms:
         x, y, z = a.position
@@ -100,7 +100,7 @@ def _atom(words, line):
 @dataclass
 class QrayGeometry:
     group: str | None = None               # given group (the description group)
-    electronic_group: str | None = None    # forced lower electronic group (question 13)
+    electronic_group: str | None = None    # forced lower electronic group
     atoms: list = field(default_factory=list)   # Atom; the unique ones if group is given
 
 
@@ -192,7 +192,7 @@ def _geometry_items(text):
 
 
 def _check_near_misses(geo, atom_lines):
-    """Distinct generated atoms must not nearly coincide (plan question 11)."""
+    """Distinct generated atoms must not nearly coincide."""
     ops = pg.standard_operations(geo.group)
     expanded = sym.expand([(None, a.position) for a in geo.atoms], ops)
     for i, j, d in sym.close_pairs([q for _, q, _, _ in expanded]):
@@ -213,8 +213,8 @@ BOHR = 0.529177210544       # Å (CODATA 2022)
 
 
 def scan_block(at_file, kind, direction_file, displacement, steps=10):
-    """A Qray scan block (plan questions 20, 21) from the reference to the drawn
-    displacement: λ is the sum of the atomic displacement lengths in bohr."""
+    """A Qray scan block from the reference to the drawn displacement:
+    λ is the sum of the atomic displacement lengths in bohr."""
     length = float(np.linalg.norm(displacement, axis=1).sum()) / BOHR
     return (f'scan {{\n'
             f'  at       file {at_file}\n'

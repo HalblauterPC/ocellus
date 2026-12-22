@@ -1,8 +1,8 @@
 """Symmetry analysis of a molecule: groups, frame, orbits, site groups, irreps.
 
-Qray's names (plan question 12): the **electronic group** sees positions and
-ghost flags; the **description group** also tells isotopes apart, and is the
-group the geometry is written in (Qray's ``group``).  The user may describe the
+The electrons see the nuclear charges and positions, not the masses.  So there
+are two groups: the **electronic group** ignores isotopes, the **description
+group** tells them apart and is the group the geometry is written in.  The user may describe the
 geometry in any subgroup of the highest description group that fits a
 standard frame.
 """
@@ -16,9 +16,9 @@ from . import displacement
 from . import pointgroups as pg
 from . import symmetry as sym
 
+INFINITE_GROUPS = ('Kh', 'D∞h', 'C∞v')
 # Rotations by π about x, y, z (and the identity).  They map every standard
 # group onto itself, so F and D @ F are equally good standard frames.
-INFINITE_GROUPS = ('Kh', 'D∞h', 'C∞v')
 SIGN_FLIPS = [np.diag(d) for d in ((1, 1, 1.), (1, -1, -1.), (-1, 1, -1.), (-1, -1, 1.))]
 
 

@@ -29,7 +29,7 @@ def methane():
 
 
 def ch3d():
-    """The example of Qray's input-examples.md (C3v; Td only to 4e-5 Å)."""
+    """C3v; Td for the electrons (to 4e-5 Å)."""
     return [Atom('C'), Atom('H', 2, [0, 0, 1.09])] + [
         Atom('H', None, r @ [1.0277, 0, -0.3633]) for r in _c3()]
 
