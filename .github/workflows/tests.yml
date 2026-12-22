@@ -27,7 +27,7 @@ jobs:
       fail-fast: false        # one system's failure does not hide the others
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.10", "3.13"]
+        python: ["3.10", "3.13", "3.14"]
     env:
       QT_QPA_PLATFORM: offscreen
     steps:

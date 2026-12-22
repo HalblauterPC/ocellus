@@ -102,7 +102,7 @@ The last line opens Ocellus. Start with a molecule from **Examples ▾**, or **O
 
 Open a terminal in the folder (step 3) and type only the last line. On Windows you can also make a desktop shortcut to `ocellus.exe` in `.venv\Scripts`.
 
-**Update**: repeat steps 2 to 4. 
+**Update**: repeat steps 2 to 4. What is new is in the [changelog](CHANGELOG.md).
 
 **Uninstall**: Simply delete the folder.
 
