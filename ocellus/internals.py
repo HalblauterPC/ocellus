@@ -112,6 +112,19 @@ class Target:
     coordinate: Internal
     value: float            # Å or radians
     weight: float = 1.0
+    at_least: bool = False  # one-sided: only a value below ``value`` counts (a repulsion)
+    exact: bool = False     # met first; the others move only where it leaves room
+
+    def error(self, positions):
+        """Weighted residual."""
+        d = self.coordinate.difference(self.coordinate.value(positions), self.value)
+        return np.sqrt(self.weight) * (min(d, 0.0) if self.at_least else d)
+
+    def row(self, positions):
+        """Weighted gradient of the residual, flattened (zero while inactive)."""
+        if self.at_least and self.coordinate.value(positions) >= self.value:
+            return np.zeros(np.size(positions))
+        return np.sqrt(self.weight) * self.coordinate.gradient(positions).ravel()
 
 
 def symmetric_basis(group, operations, perms, orbit, free_orbits):
@@ -138,37 +151,61 @@ class Solution:
     converged: bool
 
 
+def _step(jacobian, r, exact):
+    """Gauss-Newton step: the minimum-norm step that meets the exact targets
+    (linearised), plus the least-squares step for the others in the null space
+    of the exact ones."""
+    if not exact.any():
+        return np.linalg.lstsq(jacobian, -r, rcond=1e-10)[0]
+    a, b = jacobian[exact], jacobian[~exact]
+    first = np.linalg.lstsq(a, -r[exact], rcond=1e-10)[0]
+    _, sv, vt = np.linalg.svd(a)
+    rank = int((sv > 1e-10 * max(sv.max(initial=0), 1)).sum())
+    null = vt[rank:].T
+    if b.shape[0] == 0 or null.shape[1] == 0:
+        return first
+    rest = np.linalg.lstsq(b @ null, -(r[~exact] + b @ first), rcond=1e-10)[0]
+    return first + null @ rest
+
+
 def solve(positions, basis, targets, tol=1e-12, max_steps=100):
     """Meet the targets in weighted least squares, moving only along the
     columns of ``basis``.  Gauss-Newton with minimum-norm steps (so the
-    geometry moves as little as needed) and step halving when the error grows."""
+    geometry moves as little as needed) and step halving when the error grows.
+    Exact targets are met first; the others are fitted in the room they leave."""
     x = np.asarray(positions, float).copy()
     shape = x.shape
 
     def errors(y):
-        return np.array([np.sqrt(t.weight) * t.coordinate.difference(t.coordinate.value(y),
-                                                                    t.value)
-                         for t in targets])
+        return np.array([t.error(y) for t in targets])
+
+    exact = np.array([t.exact for t in targets], bool)
+    big = 1e8                       # exact targets dominate the step halving
+
+    def cost(r):
+        return big * (r[exact] @ r[exact]) + r[~exact] @ r[~exact]
 
     r = errors(x)
     for _ in range(max_steps):
         if np.abs(r).max(initial=0) < tol or basis.shape[1] == 0:
             break
-        b = np.array([np.sqrt(t.weight) * t.coordinate.gradient(x).ravel() for t in targets])
-        jacobian = b @ basis
+        jacobian = np.array([t.row(x) for t in targets]) @ basis
         if np.abs(jacobian).max() < 1e-12:
             break
-        step = basis @ np.linalg.lstsq(jacobian, -r, rcond=1e-10)[0]
-        scale, cost = 1.0, r @ r
+        step = _step(jacobian, r, exact)
+        if np.linalg.norm(basis @ step) < 1e-10:        # converged (a compromise)
+            break
+        before = cost(r)
+        scale = 1.0
         while scale > 1e-4:
-            y = x + scale * step.reshape(shape)
+            y = x + scale * (basis @ step).reshape(shape)
             ry = errors(y)
-            if ry @ ry < cost:
+            if cost(ry) < before:
                 x, r = y, ry
                 break
             scale /= 2
         else:
             break
-    residuals = [t.coordinate.difference(t.coordinate.value(x), t.value) for t in targets]
-    converged = all(abs(d) * np.sqrt(t.weight) < 1e-6 for d, t in zip(residuals, targets))
+    residuals = [t.error(x) / np.sqrt(t.weight) for t in targets]
+    converged = all(abs(t.error(x)) < 1e-6 for t in targets)
     return Solution(x, residuals, converged)

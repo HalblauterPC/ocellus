@@ -146,8 +146,9 @@ class MainWindow(QMainWindow):
             'displace atoms; leaving restores the reference', self._displace, checkable=True,
             shortcut='D')
         self.relax_action = self._action(
-            bar, '≈ Relax', 'Pseudo-optimise under symmetry: bonds to the sum of covalent '
-            'radii; angles, constraints, groups and fixed atoms are kept', self.relax,
+            bar, '≈ Relax', 'Pseudo-optimise under symmetry with rules of thumb: bonds by '
+            'valence and bond order, ideal angles, flat double bonds; constraints, groups and '
+            'fixed atoms are kept', self.relax,
             shortcut='X')
         bar.addSeparator()
         bar.addWidget(self._view_button())

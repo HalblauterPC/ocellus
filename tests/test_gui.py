@@ -384,13 +384,15 @@ def test_right_click_menu_and_relax_button(window):
     assert molecule.fixed == [0]
     assert window.relax_action.isEnabled()
     before = molecule.positions
-    window.relax_action.trigger()       # O fixed; the H pair keeps its H-H distance but
-    x = molecule.positions              # slides along the bisector towards O-H = 0.97 Å
+    window.relax_action.trigger()       # O fixed, the H pair keeps its H-H distance
+    x = molecule.positions
     assert np.allclose(x[0], before[0])
-    hh = np.linalg.norm(before[1] - before[2])          # a stiff target (weight 100):
-    assert np.linalg.norm(x[1] - x[2]) == pytest.approx(hh, abs=1e-4)     # kept to 1e-4 Å
-    assert abs(np.linalg.norm(x[1] - x[0]) - 0.97) < abs(np.linalg.norm(before[1] - before[0])
-                                                         - 0.97)
+    hh = np.linalg.norm(before[1] - before[2])
+    assert np.linalg.norm(x[1] - x[2]) == pytest.approx(hh, abs=1e-9)
+    # with H-H fixed, O-H = 0.97 Å and the angle 109.47° cannot both hold: O-H
+    # lands between 0.97 and the length the angle alone gives
+    oh = np.linalg.norm(x[1] - x[0])
+    assert hh / 2 / np.sin(np.arccos(-1 / 3) / 2) < oh < 0.97
     assert window.statusBar().currentMessage().startswith('relaxed')
 
 

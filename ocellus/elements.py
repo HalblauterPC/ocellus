@@ -88,6 +88,34 @@ ISOTOPE_SYMBOLS = {'D': 2, 'T': 3}
 LABEL_RE = re.compile(r'^([A-Za-z]{1,2})(?:\((\d+)\))?(\*)?$')
 
 
+def valence_electrons(element):
+    """Valence electrons of a main-group element (s and p block), else None."""
+    if element not in SYMBOLS:
+        return None
+    if element == 'H':
+        return 1
+    if element == 'He':
+        return 2
+    _, group = period_and_group(element)
+    return group if group <= 2 else group - 10 if group >= 13 else None
+
+
+TETRAHEDRAL_DEGREES = 109.4712206      # arccos(-1/3)
+
+
+def ideal_angle(element, neighbours):
+    """Ideal angle (degrees) between two bonds of a main-group atom with
+    ``neighbours`` bonded atoms, from its steric number (bonds + lone pairs;
+    lone pairs = min(valence - 4, valence - bonds), at least 0): 2 → 180°,
+    3 → 120°, 4 → tetrahedral.  None for metals, for steric numbers above 4
+    and for fewer than two bonds."""
+    valence = valence_electrons(element)
+    if valence is None or neighbours < 2:
+        return None
+    lone_pairs = max(0, min(valence - 4, valence - neighbours))
+    return {2: 180.0, 3: 120.0, 4: TETRAHEDRAL_DEGREES}.get(neighbours + lone_pairs)
+
+
 def covalent_radius(element):
     return COVALENT_RADIUS.get(element, 1.5)
 

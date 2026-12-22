@@ -5,8 +5,8 @@ import copy
 
 import numpy as np
 
+from . import chemistry, internals
 from . import displacement as disp
-from . import internals
 from . import pointgroups as pg
 from . import symmetry as sym
 from .analysis import analyze, standard_coordinates
@@ -688,37 +688,26 @@ class Molecule:
         return any(result.orbit[j] == result.orbit[i] for j in self.fixed if j < len(self.atoms))
 
     # ------------------------------------------------------------------ relax
-    RELAX_WEIGHTS = {'bond': 1.0, 'angle': 0.05, 'kept': 100.0}
-
     def relax(self):
-        """Pseudo-optimise under symmetry: bond lengths go to the sum of the
-        covalent radii; angles keep their values (weakly); kept constraints and
-        the distances inside groups stay (stiffly).  All orbits move along the
-        totally symmetric displacements of the current group, so it stays.
-        Fixed atoms (with their orbits) stay.  Returns the largest distance an
-        atom moved (Å)."""
+        """Pseudo-optimise under symmetry with the rules of thumb in
+        ``chemistry`` (bonds by valence, Pauling bond orders, ideal angles,
+        flat double bonds, a push between atoms far apart in the graph).  Kept
+        constraints and the distances inside groups stay (stiffly).  All
+        orbits move along the totally symmetric displacements of the current
+        group, so it stays; fixed atoms' orbits are held.  The solver takes the
+        smallest move that meets the targets, so a second Relax does nothing.
+        Returns the largest distance an atom moved (Å)."""
         result = self.analysis()
         if result.perms is None or not self.atoms:
             return 0.0
         x = self.positions
-        w = self.RELAX_WEIGHTS
-        targets = []
-        neighbours = {i: [] for i in range(len(self.atoms))}
-        for i, j in self.bonds():
-            r0 = covalent_radius(self.atoms[i].element) + covalent_radius(self.atoms[j].element)
-            targets.append(internals.Target(internals.Internal((i, j)), r0, w['bond']))
-            neighbours[i].append(j)
-            neighbours[j].append(i)
-        for b, ns in neighbours.items():
-            for k, a in enumerate(ns):
-                for c in ns[k + 1:]:
-                    angle = internals.Internal((a, b, c))
-                    targets.append(internals.Target(angle, angle.value(x), w['angle']))
+        targets, _ = chemistry.relax_targets([a.element for a in self.atoms], x,
+                                             [i for i, a in enumerate(self.atoms) if a.ghost])
         kept = [internals.Internal(c) for c in self.constraints if max(c) < len(self.atoms)]
         for g in self.groups:
             kept += [internals.Internal((i, j)) for k, i in enumerate(g) for j in g[k + 1:]
                      if max(i, j) < len(self.atoms)]
-        targets += [internals.Target(q, q.value(x), w['kept']) for q in kept]
+        targets += [internals.Target(q, q.value(x), exact=True) for q in kept]
         if not targets:
             return 0.0
         held = {result.orbit[i] for i in self.fixed if i < len(self.atoms)}
