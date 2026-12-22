@@ -15,8 +15,6 @@ geometry {
 }
 ```
 
-- The **description group** tells isotopes and ghost atoms apart and is the group the geometry is
-  written in; the **electronic group** ignores isotopes. CH₃D: C3v and Td.
 - Atoms are labelled `C`, isotopes `H(2)` or `D`, ghost atoms (basis functions only) `H*`.
 - Ocellus also shows each atom's site group, the irreps its orbit spans, and the point group's character table.
 
@@ -48,7 +46,7 @@ atoms closer than 0.5 Å merge. Ctrl snaps onto a symmetry element (Draw) or sta
 With the symmetry lock and **free parameters** switched on, it shows only the coordinates that are free by symmetry.
 - **Measure**: select 2, 3 or 4 atoms for a distance, angle or dihedral. Type a value to set it; Adding a **+ Constraint** keeps it, or lets you enforce a geometry change.
 - **Relax** (X) tidies up bond lengths and angles by rules of thumb and keeps the symmetry and the constraints. 
-It is a sketching aid, not a force field.
+*It is an empirical sketching aid, not a force field or quantum chemical calculation!*
 - **Displace** (D) moves atoms away from a fixed reference: with the lock on, within the irrep chosen in the Γ column; with the lock off, freely. Leaving the mode restores the reference.
 - **Right click on an atom**: move along x, y or z, group atoms, or fix them.
 - **Qray input**: edit the block in the panel and press Enter to apply it.
@@ -156,7 +154,7 @@ The first two layers also work without the window, from a Python script.
 
 ## Acknowledgement
 
-This program was developed using Claude Code with Opus 5.5. The development process involved human code review and checks.
+This program was developed using Claude Code with Opus 5.6. The development process involved human code review and checks.
 
 ## Licence
 
