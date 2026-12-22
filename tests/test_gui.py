@@ -822,3 +822,56 @@ def test_z_matrix_export(window, tmp_path, monkeypatch):
     assert [line.split()[0] for line in lines] == ['C', 'H', 'H', 'H', 'H']
     assert [len(line.split()) for line in lines] == [1, 3, 5, 7, 7]
     assert 'without the isotopes' in window.statusBar().currentMessage()
+
+
+# ------------------------------------------------------ heights of the panel's sections
+def drag_line(panel, line, dy):
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    from PySide6.QtCore import QPoint, Qt
+    handle = panel.sections.handle(line)
+    middle = handle.rect().center()
+    qt_test.mousePress(handle, Qt.LeftButton, Qt.NoModifier, middle)
+    qt_test.mouseMove(handle, middle + QPoint(0, dy))
+    qt_test.mouseRelease(handle, Qt.LeftButton, Qt.NoModifier, middle + QPoint(0, dy))
+
+
+def test_the_line_above_the_qray_block_can_be_dragged(window, app):
+    """100 px up: the block gains what the atom list loses.  Selecting atoms (the
+    measurement row) and a new window keep the height."""
+    window.resize(1360, 900)
+    app.processEvents()
+    panel = window.panel
+    _, atoms, block = panel.sections.sizes()
+    drag_line(panel, 2, -100)
+    assert panel.sections.sizes()[1:] == [atoms - 100, block + 100]
+    window.canvas.set_selection([0, 1])
+    app.processEvents()
+    assert panel.sections.sizes()[2] == block + 100
+    again = MainWindow()
+    again.resize(1360, 900)
+    again.show()
+    app.processEvents()
+    assert again.panel.sections.sizes()[2] == block + 100
+    again.close()
+
+
+def test_the_character_table_can_be_dragged_and_never_exceeds_its_rows(window, app):
+    window.resize(1360, 1000)
+    window.load_preset('Ferrocene, staggered (D5d)')            # 8 irreps
+    window.panel.refresh()
+    panel = window.panel
+    closed = panel.sections.sizes()[0]
+    assert not panel.sections.handle(1).isEnabled()
+    panel.table_toggle.setChecked(True)
+    app.processEvents()
+    full = panel.sections.sizes()[0]
+    drag_line(panel, 1, 80)
+    assert panel.sections.sizes()[0] == full                    # all rows show already
+    drag_line(panel, 1, -60)
+    assert panel.sections.sizes()[0] == full - 60
+    panel.table_toggle.setChecked(False)
+    app.processEvents()
+    assert panel.sections.sizes()[0] == closed
+    panel.table_toggle.setChecked(True)
+    app.processEvents()
+    assert panel.sections.sizes()[0] == full - 60

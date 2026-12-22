@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -63,7 +64,8 @@ def caption(text):
 
 
 class Panel(QWidget):
-    MAX_CHARACTER_TABLE_HEIGHT = 240     # px; large groups scroll
+    # px, until the user drags the lines between the sections
+    DEFAULT_HEIGHTS = {'table': 270, 'block': 200}
     MAX_FITTING_LISTED = 12              # longer lists stay in the family fly-outs
     def __init__(self, main_window):
         super().__init__(objectName='panel')
@@ -77,23 +79,72 @@ class Panel(QWidget):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
         layout.addWidget(self._group_card())
-        layout.addWidget(self._character_table_section())
-        layout.addLayout(self._row(caption('ATOMS'), None, self._free_box(),
-                                   self._expand_all_box()))
-        layout.addWidget(self._atom_tree(), 3)
-        self.tree.setMinimumHeight(150)
-        layout.addWidget(self._measure_row())
-        layout.addWidget(self._constraint_list())
+        self.sections = QSplitter(Qt.Vertical, objectName='sections', childrenCollapsible=False)
+        self.sections.setHandleWidth(11)
+        for section in (self._character_table_section(), self._atom_section(),
+                        self._qray_section()):
+            self.sections.addWidget(section)
+        self.sections.setStretchFactor(1, 1)        # a taller window: a longer atom list
+        self.sections.splitterMoved.connect(self._keep_heights)
+        layout.addWidget(self.sections, 1)
+
+    # ------------------------------------------------- sections and their heights
+    def _section(self, *parts):
+        """A widget with ``parts`` (widgets and layouts) from top to bottom."""
+        section = QWidget()
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        for part in parts:
+            layout.addWidget(part) if isinstance(part, QWidget) else layout.addLayout(part)
+        return section
+
+    def _atom_section(self):
+        head = self._row(caption('ATOMS'), None, self._free_box(), self._expand_all_box())
+        section = self._section(head, self._atom_tree(), self._measure_row(),
+                                self._constraint_list())
+        self.tree.setMinimumHeight(90)
+        return section
+
+    def _qray_section(self):
         copy = QPushButton('Copy')
         copy.clicked.connect(
             lambda: QGuiApplication.clipboard().setText(self.qray_block.toPlainText()))
-        layout.addLayout(self._row(caption('QRAY INPUT (UNIQUE ATOMS)'), None, copy))
         self.qray_block = QPlainTextEdit()
         self.qray_block.setToolTip('Edit the block and press Enter to apply it\n'
                                    'Shift+Enter: new line')
         self.qray_block.installEventFilter(self)
-        self.qray_block.setMinimumHeight(130)
-        layout.addWidget(self.qray_block, 1)
+        self.qray_block.setMinimumHeight(60)
+        return self._section(self._row(caption('QRAY INPUT (UNIQUE ATOMS)'), None, copy),
+                             self.qray_block)
+
+    def _height(self, key):
+        return self.main_window.settings.value(f'{key}_height', self.DEFAULT_HEIGHTS[key],
+                                               type=int)
+
+    def _set_heights(self):
+        """The table and the Qray block as tall as the user left them (the table no
+        taller than its rows); the atom list gets the rest."""
+        table = self.sections.widget(0)
+        full = self.table_toggle.sizeHint().height()
+        if self.table_toggle.isChecked():
+            full += table.layout().spacing() + self._table_height
+        table.setMaximumHeight(full)
+        self.sections.handle(1).setEnabled(self.table_toggle.isChecked())
+        top, block = min(full, self._height('table')), self._height('block')
+        room = self.sections.height() - 2 * self.sections.handleWidth()
+        self.sections.setSizes([top, max(room - top - block, 0), block])
+
+    def _keep_heights(self, _position, handle):
+        """Remember the height set by dragging a line (1: under the table, 2: above
+        the Qray block)."""
+        key, section = {1: ('table', 0), 2: ('block', 2)}[handle]
+        if key == 'block' or self.table_toggle.isChecked():
+            self.main_window.settings.setValue(f'{key}_height', self.sections.sizes()[section])
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._set_heights()
 
     @staticmethod
     def _row(*widgets):
@@ -138,9 +189,6 @@ class Panel(QWidget):
 
     def _character_table_section(self):
         """A collapsible character table of the description group."""
-        section = QWidget()
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
         self.table_toggle = QToolButton(objectName='section', checkable=True)
         self.table_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.table_toggle.setToolTip('Classes (hover a header for its operations), '
@@ -150,19 +198,20 @@ class Panel(QWidget):
                                             objectName='characters')
         self.character_table.horizontalHeader().setMinimumSectionSize(24)
         self.character_table.verticalHeader().setDefaultSectionSize(22)
-        self.character_table.setVisible(False)
-        self.table_toggle.toggled.connect(self._show_character_table)
-        layout.addWidget(self.table_toggle)
-        layout.addWidget(self.character_table)
+        self.character_table.setMinimumHeight(70)
+        self._table_height = 0          # px, of all its rows
         is_open = self.main_window.settings.value('character_table', False, type=bool)
         self.table_toggle.setChecked(is_open)
+        self.character_table.setVisible(is_open)
         self.table_toggle.setArrowType(Qt.DownArrow if is_open else Qt.RightArrow)
-        return section
+        self.table_toggle.toggled.connect(self._show_character_table)
+        return self._section(self.table_toggle, self.character_table)
 
     def _show_character_table(self, on):
         self.character_table.setVisible(on)
         self.table_toggle.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
         self.main_window.settings.setValue('character_table', on)
+        self._set_heights()
 
     def _fill_character_table(self, name):
         """Rows: irreps; columns: classes in textbook order, then the functions."""
@@ -188,9 +237,9 @@ class Panel(QWidget):
             table.setItem(row, len(characters), QTableWidgetItem(functions))
         table.resizeColumnsToContents()
         table.horizontalHeader().setStretchLastSection(True)
-        height = (table.horizontalHeader().height() + table.verticalHeader().length()
-                  + 2 * table.frameWidth() + 2)
-        table.setFixedHeight(min(height, self.MAX_CHARACTER_TABLE_HEIGHT))
+        self._table_height = (table.horizontalHeader().sizeHint().height()
+                              + table.verticalHeader().length() + 2 * table.frameWidth() + 2)
+        self._set_heights()
 
     def _expand_all_box(self):
         self.expand_all = QCheckBox('expand all')

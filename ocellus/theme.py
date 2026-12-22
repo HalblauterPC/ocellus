@@ -102,6 +102,14 @@ def _icons(t):
     return paths
 
 
+def thin_line(color):
+    """A background that shows as a line in the middle of a wide, easily grabbed handle."""
+    stops = ((0, 'transparent'), (0.4, 'transparent'), (0.41, color), (0.59, color),
+             (0.6, 'transparent'), (1, 'transparent'))
+    return ('qlineargradient(x1:0, y1:0, x2:0, y2:1, '
+            + ', '.join(f'stop:{at} {c}' for at, c in stops) + ')')
+
+
 def stylesheet(t, scale=1.0):
     """Flat: areas differ by shade and 1-px lines; one corner radius; hover
     pills.  ``scale`` multiplies every font size (Ctrl +/-)."""
@@ -112,6 +120,9 @@ def stylesheet(t, scale=1.0):
 * {{ font-size: {px(13)}; }}
 QMainWindow, QWidget#panel {{ background: {t.window}; }}
 QSplitter::handle {{ background: {t.line}; width: 1px; }}
+QSplitter#sections::handle {{ background: {thin_line(t.border)}; }}
+QSplitter#sections::handle:hover {{ background: {thin_line(t.accent)}; }}
+QSplitter#sections::handle:disabled {{ background: transparent; }}
 QToolBar {{ background: {t.bar}; border: none; border-bottom: 1px solid {t.line};
            spacing: 2px; padding: 4px 8px; }}
 QToolBar QToolButton {{ background: transparent; border: none; border-radius: 6px;
