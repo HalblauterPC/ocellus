@@ -2,10 +2,9 @@
 
 <img src="ocellus/icon.png" alt="Ocellus icon: a ray with a molecule on its back" width="160">
 
-Ocellus (Latin "little eye", and the eye-like spots on a ray's wings) builds and displays
-molecules through their symmetry. Draw or open a molecule and it finds the point group, or choose
-the group first and place only the symmetry-unique atoms. The result is an xyz file, a figure, or
-a geometry block for the quantum chemistry program **Qray**, here CH₃D:
+Ocellus (Latin "little eye", and the eye-like spots on a ray's wings) builds and displays molecules through their symmetry.
+Draw a molecule and find its point group, or choose the group first and place only the symmetry-unique atoms.
+The result is an xyz file, a figure, or an asymmetric geometry block for the quantum chemistry program **Qray** (coming soon), here e.g. CH₃D:
 
 ```
 geometry {
@@ -19,19 +18,18 @@ geometry {
 - The **description group** tells isotopes and ghost atoms apart and is the group the geometry is
   written in; the **electronic group** ignores isotopes. CH₃D: C3v and Td.
 - Atoms are labelled `C`, isotopes `H(2)` or `D`, ghost atoms (basis functions only) `H*`.
-- Ocellus also shows each atom's site group, the irreps its orbit spans, and the character table.
+- Ocellus also shows each atom's site group, the irreps its orbit spans, and the point group's character table.
 
 ## Usage
 
-**A symmetric molecule in a few clicks.** Force the empty molecule into D5d, then place
-Fe, one C and one H with Ctrl-clicks onto the centre and a mirror plane; the images follow
-(21 atoms from 3). Relax sets bond lengths and angles, keeping D5d.
+**A symmetric molecule in a few clicks.** Set the empty molecule into D5d, then place Fe, one C and one H with Ctrl-clicks onto the centre and a mirror plane; the images follow (21 atoms from 3).
+Relax sets bond lengths and angles, keeping D5d.
 
 ![Ferrocene in a few clicks](docs/ferrocene.gif)
 
-**A displacement in one irrep.** In Displace mode with the lock on, choose A2u for the
-hydrogens of ferrocene and drag one outwards: its ring follows and the hydrogens of the other
-ring move in, the asymmetric C–H stretch (D5d → C5v). Export ▾ writes it as a Qray scan.
+**A displacement in one irrep.** 
+In Displace mode with the lock on, choose A2u for the hydrogens of ferrocene and drag one outwards: its ring follows and the hydrogens of the other ring move in, the asymmetric C–H stretch (D5d → C5v). 
+Export ▾ writes it as a Qray scan/ displacement files.
 
 ![The asymmetric C–H stretch of ferrocene](docs/stretch.gif)
 
@@ -40,31 +38,26 @@ ring move in, the asymmetric C–H stretch (D5d → C5v). Export ▾ writes it a
 Tools: **View** (R), **Move** (M), **Draw** (B), **Erase** (E). The mouse commands of the current
 tool are listed in the corner of the view.
 
-- **Choose a group.** "describe in" lists the subgroups that fit and, by family, all other
-  groups; choosing one of those moves the atoms into it. **⟳ frame** (5) switches between
-  equivalent orientations; "tol" is the tolerance of the detection.
-- **Lock** (L): edit one atom and its images follow. An atom that leaves its plane or axis gets
-  more images; atoms closer than 0.5 Å merge. Ctrl snaps onto a symmetry element (Draw) or stays
-  on it (Move). **Site** moves an atom to another kind of position.
-- **Atom list**: one row per set of equivalent atoms (×n). With the lock and **free parameters**
-  on, it shows only the coordinates that symmetry leaves free.
-- **Measure**: select 2, 3 or 4 atoms for a distance, angle or dihedral. Type a value to set it;
-  **+ Constraint** keeps it.
-- **Relax** (X) tidies up bond lengths and angles by rules of thumb and keeps the symmetry and the
-  constraints. It is a sketching aid, not a force field.
-- **Displace** (D) moves atoms away from a fixed reference: with the lock on, within the irrep
-  chosen in the Γ column; with the lock off, freely. Leaving the mode restores the reference.
+- **Choose a group.** "describe in" lists the subgroups that fit; 
+All other groups are listed by family; choosing one of those moves the atoms into it. 
+**⟳ frame** (5) switches between equivalent orientations; "tol" is the tolerance of the detection.
+- **Lock** (L): edit one atom and its images follow. An atom that leaves its plane or axis gets more images; 
+atoms closer than 0.5 Å merge. Ctrl snaps onto a symmetry element (Draw) or stays on it (Move). 
+**Site** moves an atom to another kind of position.
+- **Atom list**: one row per set of equivalent atoms (×n). 
+With the symmetry lock and **free parameters** switched on, it shows only the coordinates that are free by symmetry.
+- **Measure**: select 2, 3 or 4 atoms for a distance, angle or dihedral. Type a value to set it; Adding a **+ Constraint** keeps it, or lets you enforce a geometry change.
+- **Relax** (X) tidies up bond lengths and angles by rules of thumb and keeps the symmetry and the constraints. 
+It is a sketching aid, not a force field.
+- **Displace** (D) moves atoms away from a fixed reference: with the lock on, within the irrep chosen in the Γ column; with the lock off, freely. Leaving the mode restores the reference.
 - **Right click on an atom**: move along x, y or z, group atoms, or fix them.
 - **Qray input**: edit the block in the panel and press Enter to apply it.
-- **Export ▾**: Qray geometry or xyz (Ctrl+E), a Qray scan along a displacement, or a figure
-  (Ctrl+Shift+E) as SVG, PDF, PNG or JPG.
-- **View ▾**: how images are drawn (1–4), mirror planes (P), axes (A), inversion centre (I), atom
-  numbers (N), dark mode (Ctrl+D). Click the cube to look along a direction.
+- **Export ▾**: Qray geometry or xyz (Ctrl+E), a Qray scan along a displacement, or a figure (Ctrl+Shift+E) as SVG, PDF, PNG or JPG.
+- **View ▾**: how images are drawn (1–4), mirror planes (P), axes (A), inversion centre (I), atom numbers (N), dark mode (Ctrl+D). Click the cube to look along a direction.
 
 ## Install and run
 
-No programming needed: install Python, download Ocellus and copy three commands. It takes about
-1 GB of disk space.
+No programming needed: install Python, download Ocellus and copy three commands. It takes about 1 GB of disk space.
 
 ### 1. Install Python (3.10 or newer)
 
@@ -74,23 +67,20 @@ No programming needed: install Python, download Ocellus and copy three commands.
 
 ### 2. Download Ocellus
 
-On this project's GitHub page, click the green **Code** button, then **Download ZIP**. Unpack it
-(Windows: right click → *Extract All…*) and put the folder `ocellus-main` where you want to keep
-it. If you move it later, repeat step 4.
+On this project's GitHub page, click the green **Code** button, then **Download ZIP**.
+Unpack it (Windows: right click → *Extract All…*) and put the folder `ocellus-main` where you want to keep it. If you move it later, repeat step 4.
 
 ### 3. Open a terminal in that folder
 
 Open the folder that contains the file `README.md`, then:
 
 - **Windows**: click into the address bar, type `powershell` and press Enter.
-- **macOS**: open the app *Terminal*, type `cd` and a space, drag the folder into the window and
-  press Enter.
+- **macOS**: open the app *Terminal*, type `cd` and a space, drag the folder into the window and press Enter.
 - **Linux**: right click into the folder → *Open Terminal Here* (the name varies).
 
 ### 4. Install and start
 
-Copy the lines one at a time, pressing Enter after each. The second one downloads a few hundred MB;
-wait until you can type again.
+Copy the lines one at a time, pressing Enter after each. The second one downloads a few hundred MB; wait until you can type again.
 
 Windows:
 
@@ -108,15 +98,15 @@ python3 -m venv .venv
 .venv/bin/ocellus
 ```
 
-The last line opens Ocellus. Start with a molecule from **Examples ▾**, or **Open** your own
-`.xyz` file.
+The last line opens Ocellus. Start with a molecule from **Examples ▾**, or **Open** your own `.xyz` file.
 
 ### Next time
 
-Open a terminal in the folder (step 3) and type only the last line. On Windows you can also make a
-desktop shortcut to `ocellus.exe` in `.venv\Scripts`.
+Open a terminal in the folder (step 3) and type only the last line. On Windows you can also make a desktop shortcut to `ocellus.exe` in `.venv\Scripts`.
 
-**Update**: repeat steps 2 to 4. **Uninstall**: delete the folder.
+**Update**: repeat steps 2 to 4. 
+
+**Uninstall**: Simply delete the folder.
 
 ### If something goes wrong
 
@@ -142,35 +132,33 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[test]' ruff
 
 ## How it works
 
-**A molecule** is a list of atoms, each with an element, an optional isotope, a position in Å and a
-ghost flag. Which data are primary depends on the mode:
+**A molecule** is a list of atoms, each with an element, an optional isotope, a position in Å and a ghost flag. Which data are primary depends on the mode:
 
 - **Free**: all atoms are stored, and the symmetry is detected from them.
-- **Locked**: only the point group and the unique atoms are stored, in the group's standard
-  orientation. All other atoms are generated by applying the group's operations (3×3 matrices), so
-  the symmetry is exact.
-- **Displace**: a fixed reference geometry plus one displacement vector per atom, projected onto
-  the chosen irrep when the lock is on.
+- **Locked**: only the point group and the unique atoms are stored, in the group's standard orientation. 
+All other atoms are generated by applying the group's operations (3×3 matrices), so the symmetry is exact.
+- **Displace**: a fixed reference geometry plus one displacement vector per atom, projected onto the chosen irrep when the lock is on.
 
 Bonds are not stored; they follow from the distances, covalent radii and valences. Hydrogen bonds and
 contacts of metal ions are drawn as dotted lines.
 
 **The program** has three layers:
 
-1. **Symmetry**: point groups and character tables (`pointgroups`), detection and equivalent atoms
-   (`symmetry`, `analysis`), displacements by irrep (`displacement`).
-2. **Molecule**: `molecule` holds the state described above, and every edit and undo goes through
-   it. It uses `internals` for measurements and constraints and `chemistry` for bonds and Relax; `io` reads
-   and writes files.
-3. **Window**: the 3D view (`canvas`) and the side panel (`panel`), put together in `app`. They
-   redraw whenever the molecule changes.
+1. **Symmetry**: point groups and character tables (`pointgroups`), detection and equivalent atoms (`symmetry`, `analysis`), displacements by irrep (`displacement`).
+2. **Molecule**: `molecule` holds the state described above, and every edit and undo goes through it. 
+It uses `internals` for measurements and constraints and `chemistry` for bonds and Relax; `io` reads and writes files.
+3. **Window**: the 3D view (`canvas`) and the side panel (`panel`), put together in `app`.
+They redraw whenever the molecule changes.
 
 The first two layers also work without the window, from a Python script.
 
-**Tests** (`.venv/bin/python -m pytest`) compare with independent references: PySCF, published
-character tables and hand calculations.
+**Tests** (`.venv/bin/python -m pytest`) compare with independent references: PySCF, published character tables and hand calculations.
+
+## Acknowledgement
+
+This program was developed using Claude Code with Opus 5.5. The development process involved human code review and checks.
 
 ## Licence
 
-[Apache 2.0](LICENSE): use, change and share Ocellus freely, and pass on the credit in
-[NOTICE](NOTICE). If it helps your research, please cite it ([CITATION.cff](CITATION.cff)).
+[Apache 2.0](LICENSE): use, change and share Ocellus freely, and pass on the credit in [NOTICE](NOTICE).
+If it helps your research, please cite it ([CITATION.cff](CITATION.cff)).
