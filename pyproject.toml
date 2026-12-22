@@ -19,8 +19,9 @@ Repository = "https://github.com/HalblauterPC/ocellus"
 Changelog = "https://github.com/HalblauterPC/ocellus/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-# PySCF is an independent reference; it does not run on Windows, its tests are skipped there
-test = ["pytest", "pyscf; platform_system != 'Windows'"]
+# PySCF is an independent reference.  It has no ready package for Macs with Apple chips and
+# would be compiled there: left out, its tests are skipped
+test = ["pytest", "pyscf; platform_system != 'Darwin' or platform_machine != 'arm64'"]
 
 [project.scripts]
 ocellus = "ocellus.app:main"
