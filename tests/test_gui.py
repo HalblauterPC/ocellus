@@ -611,3 +611,8 @@ def test_atom_list_shows_free_parameters_when_locked(window):
     assert {n: v for n, _, v in molecule.free_parameters(h)}['x'] == pytest.approx(1.0)
     panel.free_box.setChecked(False)
     assert tree.headerItem().text(2) == 'x'
+
+
+def test_window_has_title_and_icon(window):
+    assert window.windowTitle() == 'Ocellus: a symmetry-adapted molecule viewer'
+    assert not window.windowIcon().pixmap(64, 64).isNull()

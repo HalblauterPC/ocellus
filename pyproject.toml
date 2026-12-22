@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ocellus"
 version = "0.1.0"
-description = "Ocellus: molecule builder for Qray geometries (point groups, unique atoms, displacements)"
+description = "Ocellus: a symmetry-adapted molecule viewer (point groups, unique atoms, displacements)"
 requires-python = ">=3.9"
 dependencies = ["PySide6>=6.5", "numpy>=1.22"]
 license = {text = "MIT"}
@@ -18,6 +18,9 @@ ocellus = "ocellus.app:main"
 
 [tool.setuptools]
 packages = ["ocellus"]
+
+[tool.setuptools.package-data]
+ocellus = ["icon.png"]
 
 [tool.ruff]
 line-length = 100

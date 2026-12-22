@@ -1,7 +1,9 @@
-# Ocellus
+# Ocellus: a symmetry-adapted molecule viewer
 
-Ocellus (Latin "little eye"; also the eye-like spots on a ray's wings) is a small
-molecule builder for **Qray** (the driver of the Qray projects, `../Qray`).
+<img src="ocellus/icon.png" alt="Ocellus icon: a ray with a molecule on its back" width="160">
+
+Ocellus (Latin "little eye"; also the eye-like spots on a ray's wings) is a
+symmetry-adapted molecule viewer and builder for **Qray** (the driver of the Qray projects, `../Qray`).
 Qray stores a geometry as its point group plus the symmetry-unique atoms, and its input takes the same form.
 Ocellus makes that block: you draw or open a molecule, it finds the groups, and you copy the
 result into a Qray input.

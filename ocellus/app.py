@@ -30,6 +30,9 @@ from .panel import Panel
 from .presets import PRESETS
 from .theme import DARK, THEMES, lock_pixmap, palette, stylesheet, system_theme
 
+TITLE = 'Ocellus: a symmetry-adapted molecule viewer'
+ICON = Path(__file__).with_name('icon.png')     # ocellus.svg at 256 px
+
 BRUSH_LABELS = ['H', 'C', 'N', 'O', 'F', 'H(2)', 'H*', 'B', 'Si', 'P', 'S', 'Cl', 'Br', 'I',
                 'Li', 'Na', 'Fe', 'Cu']
 TOOLS = {   # key: (text, tooltip, shortcut)
@@ -63,7 +66,8 @@ FIGURE_FILTERS = {'SVG figure (*.svg)': '.svg', 'PDF figure (*.pdf)': '.pdf',
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Ocellus: molecule builder for symmetry-unique atoms')
+        self.setWindowTitle(TITLE)
+        self.setWindowIcon(QIcon(str(ICON)))
         self.settings = QSettings('ocellus', 'ocellus')
         self.theme = THEMES.get(self.settings.value('theme'), system_theme())
         self.ui_scale = float(self.settings.value('text_scale', 1.0))
@@ -448,6 +452,7 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName('Ocellus')
+    app.setDesktopFileName('ocellus')     # Wayland takes the icon from ocellus.desktop
     window = MainWindow()
     if len(sys.argv) > 1:
         window.load_path(sys.argv[1])
