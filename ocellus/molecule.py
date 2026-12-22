@@ -453,8 +453,8 @@ class Molecule:
 
     def force_group(self, name):
         """Read the unique atoms of the current geometry block in group ``name``
-        and lock it, as if the block's ``group`` line had been changed: each
-        unique atom whose images come closer than SNAP is snapped onto the
+        and lock it, as if the block's ``group`` line had been changed: 
+        each unique atom whose images come closer than SNAP is snapped onto the
         element, the orbits are expanded, and a unique atom closer than SNAP to
         an image of an earlier one (same label) is dropped.
         Returns the largest snapping distance (Å)."""
@@ -478,8 +478,8 @@ class Molecule:
         return moved
 
     def _fitted_into(self, name):
-        """(analysis, positions): the atoms symmetrized into group ``name`` if
-        it fits them within the tolerance, else None."""
+        """(analysis, positions): the atoms symmetrized into group ``name`` 
+        if it fits them within the tolerance, else None."""
         centroid = self.positions.mean(0)
         centred = self.positions - centroid
         labels = [a.label for a in self.atoms]

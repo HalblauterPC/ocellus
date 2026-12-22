@@ -230,8 +230,8 @@ def detect_group(positions, labels, tol):
 
 def linear_frames(positions):
     """Standard frames that cover the finite subgroups of a lone atom (any frame)
-    or a linear molecule: the axis along z (Cn, Cnv, Dnh, ...) and along x (a C2
-    perpendicular to it, a plane containing it)."""
+    or a linear molecule: the axis along z (Cn, Cnv, Dnh, ...) and along x 
+    (a C2 perpendicular to it, a plane containing it)."""
     if len(positions) < 2:
         return [np.eye(3)]
     axis = pg.sign_normalized(np.linalg.svd(positions)[2][0])

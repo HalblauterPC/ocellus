@@ -2,9 +2,9 @@
 hydrogen bonds, bond orders from the free valences, ideal lengths and angles.
 
 Not a force field: only rules of thumb that make a sketch look like a
-molecule, applied under the symmetry of the sketch.  Equivalent atoms get the
-same targets, so the symmetry averages what the rules break (benzene's
-alternating single and double bonds become six equal ones).
+molecule, applied under the symmetry of the sketch. 
+Equivalent atoms get the same targets, so the symmetry averages 
+what the rules break, e.g. benzene's alternating valence order becomes six equal bonds.
 """
 
 import numpy as np
@@ -32,9 +32,10 @@ WEIGHTS = {'bond': 1.0, 'angle': 0.3, 'planar': 0.1, 'contact': 1.0,
 
 
 def capacity(element):
-    """Most bonds an atom takes: main group up to 4 valence electrons: the
-    valence; period 2 beyond: 8 - valence (octet); heavier p block: the
-    valence (expanded octets); metals and the rest: 12."""
+    """Most bonds an atom takes: main group up to 4 valence electrons:
+    the valence; period 2 beyond: 8 - valence (octet); 
+    heavier p block: the valence (expanded octets); 
+    metals and the rest: 12."""
     valence = valence_electrons(element)
     if valence is None:
         return 12
@@ -45,14 +46,15 @@ def capacity(element):
 
 
 def is_metal(element):
-    """No main-group valence: bonds to it (dative, hapto) leave the partner's
-    valence, bond orders and ideal angles alone."""
+    """No main-group valence: bonds to it (dative, hapto) 
+    leave the partner's valence, bond orders and ideal angles, alone."""
     return valence_electrons(element) is None
 
 
 def has_open_site(element):
-    """Takes one bond beyond its valence, by a lone pair (H3O+, R-NH3+) or an
-    empty orbital (BH4-).  Not H, the alkali metals or carbon and its group."""
+    """Takes one bond beyond its valence, 
+    by a lone pair (H3O+, R-NH3+) or an empty orbital (BH4-).  
+    Not H, the alkali metals or carbon and its group."""
     valence = valence_electrons(element)
     return valence is not None and valence >= 3 and valence != 4
 
@@ -63,7 +65,7 @@ def is_ion_like(element):
 
 
 def _ratios(elements, positions):
-    """Distances and distances over the sum of the covalent radii, (n, n)."""
+    """Returns distances and distances divided by the sum of the covalent radii, (n, n)."""
     x = np.asarray(positions, float).reshape(-1, 3)
     radius = np.array([covalent_radius(e) for e in elements])
     dist = np.linalg.norm(x[:, None] - x[None], axis=2)
@@ -71,12 +73,13 @@ def _ratios(elements, positions):
 
 
 def bonds(elements, positions, join_lone=False):
-    """Bonded pairs (i, j), i < j, up to BOND_RATIO times the radii: the
-    shortest first, while both atoms have room (``capacity``; pairs of two
-    one-bond atoms last), then those that use an open site.  Pairs tied within
-    TIE go in together, so equivalent bonds are never split.  A proton midway
-    between two atoms is bonded to both.  With ``join_lone`` an atom still
-    without a bond is joined to the nearest atom with room left, however far."""
+    """Bonded pairs (i, j), i < j, up to BOND_RATIO times the radii: 
+    the shortest first, while both atoms have room (``capacity``;
+    pairs of two one-bond atoms last), then those that use an open site.
+    Pairs tied within TIE go in together, so equivalent bonds are never split.
+    A proton midway between two atoms is bonded to both.  
+    With ``join_lone`` an atom still without a bond is joined to the nearest atom
+    with room left, however far."""
     n = len(elements)
     _, ratio = _ratios(elements, positions)
     room = [capacity(e) for e in elements]
@@ -233,8 +236,8 @@ def _use(room, elements, i, j):
 
 def bond_orders(elements, pairs):
     """Bond order per pair: 1, raised while both atoms have free valence
-    (capacity minus bonds), atoms with the fewest options first.  The bonds of a
-    hydrogen between two atoms (H5O2+, B2H6) are halves."""
+    (capacity minus bonds), atoms with the fewest options first.  
+    The bonds of a hydrogen between two atoms (H5O2+, B2H6) are halves."""
     free = [0 if is_metal(e) else capacity(e) for e in elements]
     main = [(i, j) for i, j in pairs if not (is_metal(elements[i]) or is_metal(elements[j]))]
     for i, j in main:
@@ -272,9 +275,10 @@ def _angle_target(atoms, degrees, weight):
 
 def relax_targets(elements, positions, ghosts=()):
     """Targets for Relax: bond lengths, ideal angles at main-group atoms,
-    planarity across double bonds between trigonal atoms; hydrogen bonds,
-    straight at H and on a lone pair of the acceptor; and contacts between
-    atoms that are not bonded (nor by a weak bond) and share no neighbour.
+    planarity across double bonds between trigonal atoms; 
+    hydrogen bonds, straight at H and on a lone pair of the acceptor; 
+    and contacts between atoms that are not bonded (nor by a weak bond)
+    and share no neighbour.
     Returns (targets, contacts, hydrogen bonds)."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
