@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(self.theme)
         self.molecule.listeners.append(self._molecule_changed)
         self.canvas.selectionChanged.connect(self.panel.show_selection)
+        self.canvas.atomMenuRequested.connect(self.atom_menu)
         self._refresh_timer = QTimer(singleShot=True, interval=40)   # coalesces edits
         self._refresh_timer.timeout.connect(self.panel.refresh)
         self.resize(1360, 820)
@@ -144,6 +145,10 @@ class MainWindow(QMainWindow):
             bar, '⇢ Displace', 'Displacement mode: fix this geometry as the reference and '
             'displace atoms; leaving restores the reference', self._displace, checkable=True,
             shortcut='D')
+        self.relax_action = self._action(
+            bar, '≈ Relax', 'Pseudo-optimise under symmetry: bonds to the sum of covalent '
+            'radii; angles, constraints, groups and fixed atoms are kept', self.relax,
+            shortcut='X')
         bar.addSeparator()
         bar.addWidget(self._view_button())
         spacer = QWidget()
@@ -271,6 +276,37 @@ class MainWindow(QMainWindow):
             action.blockSignals(True)
             action.setChecked(on)
             action.blockSignals(False)
+        self.relax_action.setEnabled(not molecule.displacing)
+
+    def relax(self):
+        moved = self.molecule.relax()
+        self.statusBar().showMessage(f'relaxed: atoms moved up to {moved:.3f} Å' if moved
+                                     else 'nothing to relax', 5000)
+
+    def atom_menu(self, atom, where):
+        """Right click on an atom: arrows, group, fix.  Group and fix act on the
+        selection if the atom is in it, else on the atom (and its group)."""
+        molecule, canvas = self.molecule, self.canvas
+        if atom not in canvas.selection:
+            canvas.set_selection(molecule.with_groups([atom]))
+        chosen = list(canvas.selection)
+        menu = QMenu(self)
+        menu.addAction('Move along x, y, z (arrows)', lambda: canvas.show_arrows(atom))
+        menu.addSeparator()
+        if any(atom in g for g in molecule.groups):
+            menu.addAction('Ungroup', lambda: molecule.ungroup([atom]))
+        else:
+            group = menu.addAction(f'Group the {len(chosen)} selected atoms (move as one)',
+                                   lambda: molecule.group_atoms(chosen))
+            group.setEnabled(len(chosen) > 1)
+        if molecule.is_fixed(atom):
+            menu.addAction('Unfix', lambda: molecule.fix_atoms(chosen + [atom], on=False))
+        else:
+            noun = 'atom' if len(chosen) == 1 else f'{len(chosen)} atoms'
+            menu.addAction(f'Fix the {noun} for good (with orbits)',
+                           lambda: molecule.fix_atoms(chosen))
+        menu.popup(where.toPoint())
+        return menu
 
     def _set_brush(self, text):
         try:

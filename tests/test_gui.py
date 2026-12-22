@@ -7,6 +7,7 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 QtWidgets = pytest.importorskip('PySide6.QtWidgets')
 QtCore = pytest.importorskip('PySide6.QtCore')
+QtGui = pytest.importorskip('PySide6.QtGui')
 
 from ocellus import pointgroups as pg  # noqa: E402
 from ocellus.app import MainWindow  # noqa: E402
@@ -362,3 +363,78 @@ def test_site_menu_moves_the_orbit(window):
     general = next(a for a in menu.actions() if '×6' in a.text())
     general.trigger()
     assert len(molecule.atoms) == 7
+
+
+def test_right_click_menu_and_relax_button(window):
+    """Paul (2026-12-22): right click: arrows, group, fix; Relax in the toolbar."""
+    window.load_preset('Water (C2v)')
+    molecule, canvas = window.molecule, window.canvas
+    menu = window.atom_menu(1, QtCore.QPointF(10, 10))
+    texts = [a.text() for a in menu.actions() if a.text()]
+    assert texts[0].startswith('Move along') and any('Fix' in t for t in texts)
+    menu.close()
+    canvas.set_selection([1, 2])
+    menu = window.atom_menu(1, QtCore.QPointF(10, 10))
+    next(a for a in menu.actions() if a.text().startswith('Group')).trigger()
+    menu.close()
+    assert molecule.groups == [(1, 2)]
+    menu = window.atom_menu(0, QtCore.QPointF(10, 10))
+    next(a for a in menu.actions() if a.text().startswith('Fix')).trigger()
+    menu.close()
+    assert molecule.fixed == [0]
+    assert window.relax_action.isEnabled()
+    before = molecule.positions
+    window.relax_action.trigger()       # O fixed; the H pair keeps its H-H distance but
+    x = molecule.positions              # slides along the bisector towards O-H = 0.97 Å
+    assert np.allclose(x[0], before[0])
+    hh = np.linalg.norm(before[1] - before[2])          # a stiff target (weight 100):
+    assert np.linalg.norm(x[1] - x[2]) == pytest.approx(hh, abs=1e-4)     # kept to 1e-4 Å
+    assert abs(np.linalg.norm(x[1] - x[0]) - 0.97) < abs(np.linalg.norm(before[1] - before[0])
+                                                         - 0.97)
+    assert window.statusBar().currentMessage().startswith('relaxed')
+
+
+def test_drag_along_the_x_arrow(window):
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    window.load_preset('Water (C2v)')
+    molecule, canvas = window.molecule, window.canvas
+    canvas.fit()
+    before = molecule.positions
+    canvas.show_arrows(0)
+    start, tips = canvas._arrow_ends()
+    k = int(np.argmax([np.linalg.norm(t - start) for t in tips]))   # the longest on screen
+    grip = start + 0.8 * (tips[k] - start)
+    assert canvas.arrow_at(*grip) == k
+    to = grip + 0.5 * (tips[k] - start)
+    left = QtCore.Qt.LeftButton
+    qt_test.mousePress(canvas, left, QtCore.Qt.NoModifier, QtCore.QPoint(*map(round, grip)))
+    move = QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(*to), QtCore.QPointF(*to),
+                             QtCore.Qt.NoButton, left, QtCore.Qt.NoModifier)
+    canvas.mouseMoveEvent(move)
+    qt_test.mouseRelease(canvas, left, QtCore.Qt.NoModifier, QtCore.QPoint(*map(round, to)))
+    step = molecule.positions[0] - before[0]
+    assert abs(step[k]) > 0.1                                       # moved along axis k
+    assert np.allclose(np.delete(step, k), 0)                       # and only along it
+
+
+def test_ctrl_drag_turns_the_view_in_the_screen_plane(window):
+    """Paul (2026-12-22): ctrl+drag in the view mode turns in the plane."""
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    window.load_preset('Water (C2v)')
+    canvas = window.canvas
+    canvas.set_tool('rotate')
+    centre = np.array([canvas.width() / 2 + canvas.pan[0], canvas.height() / 2 + canvas.pan[1]])
+    before, _ = canvas.project(window.molecule.positions)
+    a, b = centre + (100, 0), centre + (0, -100)          # a quarter turn, anticlockwise
+    ctrl, left = QtCore.Qt.ControlModifier, QtCore.Qt.LeftButton
+    qt_test.mousePress(canvas, left, ctrl, QtCore.QPoint(*map(round, a)))
+    for t in np.linspace(0, np.pi / 2, 10)[1:]:
+        p = centre + 100 * np.array([np.cos(t), -np.sin(t)])
+        canvas.mouseMoveEvent(QtGui.QMouseEvent(QtCore.QEvent.MouseMove, QtCore.QPointF(*p),
+                                                QtCore.QPointF(*p), QtCore.Qt.NoButton, left,
+                                                ctrl))
+    qt_test.mouseRelease(canvas, left, ctrl, QtCore.QPoint(*map(round, b)))
+    after, _ = canvas.project(window.molecule.positions)
+    turn = [np.arctan2(-(q - centre)[1], (q - centre)[0])
+            - np.arctan2(-(p - centre)[1], (p - centre)[0]) for p, q in zip(before, after)]
+    assert np.allclose(np.mod(turn, 2 * np.pi), np.pi / 2, atol=0.05)

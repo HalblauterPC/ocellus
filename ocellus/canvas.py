@@ -28,9 +28,12 @@ from .elements import Atom, ball_radius, colors, covalent_radius
 from .theme import LIGHT
 
 HINTS = {
-    'rotate': 'drag: rotate · shift/middle-drag: pan · wheel: zoom',
+    'rotate': 'drag: rotate · ctrl-drag: turn in the screen plane · shift/middle-drag: pan'
+              ' · wheel: zoom'
+              ' · right click on an atom: arrows, group, fix',
     'move': 'click: select · drag: move the selection · drag on empty space: select in a'
-            ' rectangle (shift: add) · ctrl: stay on the plane or axis',
+            ' rectangle (shift: add) · ctrl: stay on the plane or axis'
+            ' · right click on an atom: arrows, group, fix',
     'draw': 'click empty: place atom · click atom: add bonded atom · drag from atom: aim'
             ' · ctrl: onto a plane or axis',
     'erase': 'click atom: delete (locked: deletes the whole orbit)',
@@ -61,6 +64,7 @@ def point(xy):
 
 class Canvas(QWidget):
     selectionChanged = Signal(list)
+    atomMenuRequested = Signal(int, QPointF)    # right click on an atom: (atom, global position)
 
     def __init__(self, molecule, parent=None):
         super().__init__(parent)
@@ -76,6 +80,7 @@ class Canvas(QWidget):
         self.show = dict(planes=False, axes=False, inversion=False, numbers=False,
                          images='faded', hints=True)
         self.selection: list[int] = []
+        self.arrows_on = None               # atom carrying the x, y, z arrows (right-click menu)
         self.hover = None
         self._press = None                  # (x, y, button, modifiers) while a button is down
         self._last = None
@@ -84,6 +89,7 @@ class Canvas(QWidget):
         self._selection_rectangle = None    # move tool: drag on empty space
         self._preview = []                  # draw tool: where the atoms would go
         self._orbit_mates = set()
+        self._pinned = set()               # fixed atoms and their images
         self._cube_hover = None             # direction of the view cube under the cursor
         self._turning = None                # timer of a view turn
         self.ui_scale = 1.0                 # text size (Ctrl +/-)
@@ -176,6 +182,7 @@ class Canvas(QWidget):
             painter.drawRoundedRect(QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)),
                                     3, 3)
         self._draw_measurement(painter)
+        self._draw_arrows(painter)
         self._draw_hint(painter)
         self._draw_triad(painter)
         self._draw_cube(painter)
@@ -216,6 +223,72 @@ class Canvas(QWidget):
         painter.drawRoundedRect(QRectF(box), 4, 4)
         painter.setPen(color)
         painter.drawText(QRectF(box), Qt.AlignCenter, text)
+
+    # ----------------------------------------------------- x, y, z arrows
+    ARROW_COLORS = ('#c4473a', '#4f9a4f', '#3f6fd0')    # x, y, z
+    ARROW_REACH = 0.9                                    # Å beyond the ball
+
+    def show_arrows(self, atom):
+        """Put the x, y, z arrows on ``atom`` (None removes them); dragging an
+        arrow moves the selection along that axis."""
+        self.arrows_on = atom
+        if atom is not None and atom not in self.selection:
+            self.set_selection(self.molecule.with_groups([atom]))
+        self.update()
+
+    def _arrow_ends(self):
+        """(screen start, [screen tip per axis]) of the arrows, or None."""
+        i = self.arrows_on
+        if i is None or i >= len(self.molecule.atoms):
+            return None
+        atom = self.molecule.atoms[i]
+        reach = ball_radius(atom.element) + self.ARROW_REACH
+        points = atom.position + np.vstack([np.zeros(3), reach * np.eye(3)])
+        screen, _ = self.project(points)
+        return screen[0], screen[1:]
+
+    def _draw_arrows(self, painter):
+        ends = self._arrow_ends()
+        if ends is None:
+            return
+        start, tips = ends
+        painter.setFont(QFont('DejaVu Serif', round(10 * self.ui_scale), italic=True))
+        for k, tip in enumerate(tips):
+            v = tip - start
+            if np.linalg.norm(v) < 4:          # pointing at the viewer: no arrow
+                continue
+            u = v / np.linalg.norm(v)
+            color = QColor(self.ARROW_COLORS[k])
+            painter.setPen(QPen(color, 2.2 * self.ui_scale, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(point(start), point(tip))
+            head = 8 * self.ui_scale
+            side = np.array([-u[1], u[0]])
+            painter.setBrush(color)
+            painter.setPen(Qt.NoPen)
+            painter.drawPolygon([point(tip + u * head), point(tip + side * head * 0.5),
+                                 point(tip - side * head * 0.5)])
+            painter.setPen(color)
+            label = tip + u * (head + 8 * self.ui_scale)
+            painter.drawText(QRectF(label[0] - 8, label[1] - 8, 16, 16), Qt.AlignCenter,
+                             'xyz'[k])
+
+    def arrow_at(self, x, y):
+        """The axis (0, 1, 2) whose arrow is under the screen point, or None."""
+        ends = self._arrow_ends()
+        if ends is None:
+            return None
+        start, tips = ends
+        best = None
+        for k, tip in enumerate(tips):
+            v = tip - start
+            length = np.linalg.norm(v)
+            if length < 4:
+                continue
+            t = np.clip(np.dot((x, y) - start, v) / length ** 2, 0.35, 1.25)
+            d = np.linalg.norm(start + t * v - (x, y))
+            if d < 8 * self.ui_scale and (best is None or d < best[0]):
+                best = (d, k)
+        return None if best is None else best[1]
 
     # --------------------------------------------------- view cube and triad
     CUBE_HALF = 26          # px, half the edge of the view cube (times ui_scale)
@@ -363,6 +436,11 @@ class Canvas(QWidget):
             self._orbit_mates = {i for i in range(len(atoms))
                                  if result.orbit[i] in orbits and i not in self.selection}
         hidden = self.hidden_atoms()
+        self._pinned = set(self.molecule.fixed)   # fixed atoms (locked: with images)
+        if (result is not None and result.orbit is not None and self.molecule.fixed
+                and self.molecule.locked_group and not self.molecule.displacing):
+            orbits = {result.orbit[i] for i in self.molecule.fixed if i < len(atoms)}
+            self._pinned = {i for i in range(len(atoms)) if result.orbit[i] in orbits}
         prims = [(depth[i], 2, lambda p, i=i: self._draw_atom(p, i, screen[i], faded[i]))
                  for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
@@ -443,6 +521,8 @@ class Canvas(QWidget):
         atom = self.molecule.atoms[i]
         r = ball_radius(atom.element) * self.zoom
         rim_width = min(max(0.10 * r, 1.4), 6.0)
+        if i in self._pinned:            # fixed for good: a heavy rim
+            rim_width *= 2.2
         if self._translucent(faded):
             reach = r + rim_width + 2
             self._translucent_layer(
@@ -767,12 +847,21 @@ class Canvas(QWidget):
             self._press = None
             self.look_along(direction)
             return
+        axis = self.arrow_at(x, y)
+        if axis is not None:          # drag along x, y or z
+            self.molecule.push_undo()
+            start = self.molecule.atoms[self.arrows_on].position.copy()
+            moving = [self.arrows_on] + [i for i in self.selection if i != self.arrows_on]
+            self._drag = ('axis', start, np.eye(3)[axis], self.molecule.grab(moving))
+            return
+        if self.arrows_on is not None:
+            self.show_arrows(None)
         hit = self.atom_at(x, y)
         if self.tool == 'move' and hit is not None:
             if event.modifiers() & Qt.ShiftModifier:
-                self.set_selection(set(self.selection) ^ {hit})
+                self.set_selection(set(self.selection) ^ set(self.molecule.with_groups([hit])))
             elif hit not in self.selection:
-                self.set_selection([hit])
+                self.set_selection(self.molecule.with_groups([hit]))
             if hit in self.selection:
                 self.molecule.push_undo()
                 start = self.molecule.atoms[hit].position.copy()
@@ -804,9 +893,25 @@ class Canvas(QWidget):
         self._last = (x, y)
         button, modifiers = self._press[2:]
         left = button == Qt.LeftButton
-        if button == Qt.MiddleButton or (left and self.tool == 'rotate'
+        if self._drag and self._drag[0] == 'axis':
+            _, start, axis, grabbed = self._drag
+            (s0, s1), _ = self.project(np.array([start, start + axis]))
+            direction = s1 - s0                     # screen pixels per Å along the axis
+            press = np.array(self._press[:2])
+            t = np.dot((x, y) - press, direction) / max(np.dot(direction, direction), 1e-9)
+            moved = self.molecule.move_grabbed(grabbed, t * axis, live=True)
+            self.selection, self.arrows_on = moved, moved[0]
+        elif button == Qt.MiddleButton or (left and self.tool == 'rotate'
                                          and modifiers & Qt.ShiftModifier):
             self.pan += (dx, dy)
+        elif left and self.tool == 'rotate' and modifiers & Qt.ControlModifier:
+            # turn in the screen plane, about the view axis, by the angle the
+            # cursor sweeps around the centre of the view
+            cx, cy = self.width() / 2 + self.pan[0], self.height() / 2 + self.pan[1]
+            before = np.arctan2(-(y - dy - cy), x - dx - cx)
+            after = np.arctan2(-(y - cy), x - cx)
+            turn = (after - before + np.pi) % (2 * np.pi) - np.pi
+            self.view_rotation = pg.rotation((0, 0, 1), turn) @ self.view_rotation
         elif button == Qt.RightButton or (left and self.tool in ('rotate', 'erase')):
             self.view_rotation = (pg.rotation((0, 1, 0), dx * 0.01)
                                   @ pg.rotation((1, 0, 0), dy * 0.01) @ self.view_rotation)
@@ -834,6 +939,13 @@ class Canvas(QWidget):
         dragged = np.hypot(x - self._press[0], y - self._press[1]) > 4
         drag, rectangle = self._drag, self._selection_rectangle
         self._press = self._drag = self._rubber_band = self._selection_rectangle = None
+        if (event.button() == Qt.RightButton and not dragged
+                and (hit := self.atom_at(x, y)) is not None):
+            self.atomMenuRequested.emit(hit, event.globalPosition())
+            return
+        if drag and drag[0] == 'axis':
+            self.molecule.changed()
+            self.selectionChanged.emit(self.selection)
         if drag and drag[0] == 'move':
             self.selection = self.molecule.merge_moved(self.selection)
             self.molecule.changed()

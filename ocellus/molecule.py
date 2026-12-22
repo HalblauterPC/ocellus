@@ -49,6 +49,8 @@ class Molecule:
         self.irrep_lock = False                 # displacement mode: moves keep the irrep
         self.irrep_choice: dict[int, str | None] = {}   # reference orbit -> irrep
         self.constraints: list[tuple[int, ...]] = []    # kept measurements (atom indices)
+        self.groups: list[tuple[int, ...]] = []         # atoms that move rigidly together
+        self.fixed: list[int] = []                      # atoms that never move (with orbits)
         self._reference_result = None
         self.listeners = []                     # called with reanalysed: bool
         self._analysis = None
@@ -58,7 +60,7 @@ class Molecule:
     # ------------------------------------------------------------------ undo
     _STATE = ('atoms', 'locked_group', 'unique_atoms', 'image_of', 'chosen_group',
               'frame_index', 'electronic_group', 'reference', 'reference_group', 'irrep_lock',
-              'irrep_choice', 'constraints')
+              'irrep_choice', 'constraints', 'groups', 'fixed')
 
     def _snapshot(self):
         return copy.deepcopy({name: getattr(self, name) for name in self._STATE})
@@ -154,7 +156,7 @@ class Molecule:
         atoms = [copy.deepcopy(a) for a in atoms]
         self.reference, self.irrep_choice, self._reference_result = None, {}, None
         self.chosen_group, self.frame_index = None, 0
-        self.constraints = []
+        self.constraints, self.groups, self.fixed = [], [], []
         self.electronic_group = electronic_group
         self.locked_group = locked_group
         if locked_group:
@@ -247,6 +249,8 @@ class Molecule:
         the atom's index afterwards, which changes when a
         locked orbit grows or shrinks."""
         position = np.asarray(position, float)
+        if self.is_fixed(i):
+            return i
         if on_element:
             position = self.keep_on_element(i, position)
         if self.displacing:
@@ -289,6 +293,8 @@ class Molecule:
         displacing, as the lock or ``in_irrep`` says.  Returns the grabbed atoms'
         indices afterwards (locked orbits may grow or shrink)."""
         delta = np.asarray(delta, float)
+        held = [i for i, _, _ in grabbed if self.is_fixed(i)]     # fixed atoms stay
+        grabbed = [g for g in grabbed if g[0] not in held]
         indices = [i for i, _, _ in grabbed]
         if self.displacing:
             lock = self.irrep_lock if in_irrep is None else in_irrep
@@ -312,7 +318,7 @@ class Molecule:
             for i, start, _ in grabbed:
                 self.atoms[i].position = start + delta
         self.changed(reanalyse=not live)
-        return indices
+        return indices + held
 
     def snap_to_element(self, position, radius=0.35):
         """A point on a symmetry element (centre, axis or plane), where an atom
@@ -369,24 +375,23 @@ class Molecule:
             self._expand()
         else:
             self.atoms = [a for k, a in enumerate(self.atoms) if k not in indices]
-        self._renumber_constraints(before)
+        self._renumber(before)
         self.changed()
 
-    def _renumber_constraints(self, before):
-        """After atoms were removed: find each constraint's atoms by position;
-        drop constraints that lost an atom."""
+    def _renumber(self, before):
+        """After atoms were removed: find the atoms of each constraint and group
+        by position; a constraint that lost an atom goes, a group shrinks."""
         after = self.positions
-        kept = []
-        for atoms in self.constraints:
-            new = []
-            for i in atoms:
-                d = np.linalg.norm(after - before[i], axis=1) if len(after) else np.array([])
-                if not len(d) or d.min() > 1e-9:
-                    break
-                new.append(int(d.argmin()))
-            else:
-                kept.append(tuple(new))
-        self.constraints = kept
+
+        def now(i):
+            d = np.linalg.norm(after - before[i], axis=1) if len(after) else np.array([])
+            return int(d.argmin()) if len(d) and d.min() < 1e-9 else None
+
+        constraints = [tuple(now(i) for i in atoms) for atoms in self.constraints]
+        self.constraints = [c for c in constraints if None not in c]
+        groups = [tuple(j for j in map(now, atoms) if j is not None) for atoms in self.groups]
+        self.groups = [g for g in groups if len(g) > 1]
+        self.fixed = [j for j in map(now, self.fixed) if j is not None]
 
     # --------------------------------------------------------------- symmetry
     def choose_group(self, name):
@@ -622,6 +627,112 @@ class Molecule:
         return (group, [self.atoms[i].label for i in order], reference[order],
                 (d @ frame.T)[order])
 
+    # ------------------------------------------------------------------ groups
+    def group_atoms(self, indices):
+        """Make ``indices`` one rigid group (they leave other groups)."""
+        members = tuple(sorted({int(i) for i in indices}))
+        if len(members) < 2:
+            return False
+        self.push_undo()
+        self.groups = [g for g in ([tuple(i for i in g if i not in members)
+                                    for g in self.groups]) if len(g) > 1] + [members]
+        self.changed(reanalyse=False)
+        return True
+
+    def ungroup(self, indices):
+        """Dissolve every group that holds one of ``indices``."""
+        hit = set(indices)
+        if not any(hit & set(g) for g in self.groups):
+            return False
+        self.push_undo()
+        self.groups = [g for g in self.groups if not hit & set(g)]
+        self.changed(reanalyse=False)
+        return True
+
+    def with_groups(self, indices):
+        """``indices`` plus the other members of their groups, in order."""
+        out = list(dict.fromkeys(int(i) for i in indices))
+        for g in self.groups:
+            if set(g) & set(out):
+                out += [i for i in g if i not in out and i < len(self.atoms)]
+        return out
+
+    # ------------------------------------------------------------------- fixed
+    def fix_atoms(self, indices, on=True):
+        """Fix atoms for good (with their orbits): no drag, set value or relax
+        moves them.  ``on=False`` frees the fixed atoms in their orbits."""
+        changed = set(int(i) for i in indices)
+        if not on:
+            orbit = self.analysis().orbit
+            if orbit is not None and len(orbit) == len(self.atoms):
+                orbits = {orbit[i] for i in changed}
+                changed |= {j for j in self.fixed if j < len(orbit) and orbit[j] in orbits}
+        fixed = (set(self.fixed) | changed) if on else (set(self.fixed) - changed)
+        if fixed == set(self.fixed):
+            return False
+        self.push_undo()
+        self.fixed = sorted(fixed)
+        self.changed(reanalyse=False)
+        return True
+
+    def is_fixed(self, i):
+        """Atom i is fixed; locked, also an image of a fixed atom (the orbit
+        moves as one).  Free, atoms move one by one."""
+        if i in self.fixed:
+            return True
+        if not self.locked_group or self.displacing:
+            return False
+        result = self.analysis()
+        if result.orbit is None or len(result.orbit) != len(self.atoms):
+            return False
+        return any(result.orbit[j] == result.orbit[i] for j in self.fixed if j < len(self.atoms))
+
+    # ------------------------------------------------------------------ relax
+    RELAX_WEIGHTS = {'bond': 1.0, 'angle': 0.05, 'kept': 100.0}
+
+    def relax(self):
+        """Pseudo-optimise under symmetry: bond lengths go to the sum of the
+        covalent radii; angles keep their values (weakly); kept constraints and
+        the distances inside groups stay (stiffly).  All orbits move along the
+        totally symmetric displacements of the current group, so it stays.
+        Fixed atoms (with their orbits) stay.  Returns the largest distance an
+        atom moved (Å)."""
+        result = self.analysis()
+        if result.perms is None or not self.atoms:
+            return 0.0
+        x = self.positions
+        w = self.RELAX_WEIGHTS
+        targets = []
+        neighbours = {i: [] for i in range(len(self.atoms))}
+        for i, j in self.bonds():
+            r0 = covalent_radius(self.atoms[i].element) + covalent_radius(self.atoms[j].element)
+            targets.append(internals.Target(internals.Internal((i, j)), r0, w['bond']))
+            neighbours[i].append(j)
+            neighbours[j].append(i)
+        for b, ns in neighbours.items():
+            for k, a in enumerate(ns):
+                for c in ns[k + 1:]:
+                    angle = internals.Internal((a, b, c))
+                    targets.append(internals.Target(angle, angle.value(x), w['angle']))
+        kept = [internals.Internal(c) for c in self.constraints if max(c) < len(self.atoms)]
+        for g in self.groups:
+            kept += [internals.Internal((i, j)) for k, i in enumerate(g) for j in g[k + 1:]
+                     if max(i, j) < len(self.atoms)]
+        targets += [internals.Target(q, q.value(x), w['kept']) for q in kept]
+        if not targets:
+            return 0.0
+        held = {result.orbit[i] for i in self.fixed if i < len(self.atoms)}
+        free = sorted(set(result.orbit) - held)
+        basis = internals.symmetric_basis(result.description_group, result.operations,
+                                          result.perms, result.orbit, free)
+        solution = internals.solve(x, basis, targets)
+        moved = float(np.linalg.norm(solution.positions - x, axis=1).max())
+        if moved > 1e-9:
+            self.push_undo()
+            self._set_positions(solution.positions)
+            self.changed()
+        return moved
+
     # ------------------------------------------------------------------ sites
     def site_choices(self, i):
         """Locked build mode: the kinds of site atom i's orbit can take
@@ -661,6 +772,8 @@ class Molecule:
         target = internals.Target(coordinate, coordinate.from_display(value))
         result = self.analysis()
         last = coordinate.atoms[-1]
+        if self.is_fixed(last):
+            return f'{self.atoms[last].label}{last + 1} is fixed: select a free atom last'
         lock = self.irrep_lock if self.displacing else bool(self.locked_group)
         if lock and result.perms is not None:
             group = result.description_group

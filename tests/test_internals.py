@@ -147,3 +147,60 @@ def test_constraints_are_kept_renumbered_and_undone():
     assert m.valid_constraints()[0][2] == pytest.approx(nh)
     m.undo()
     assert m.constraints == [(0, 3), (1, 0, 3)]
+
+
+# ------------------------------------------------- relax, groups and fixed atoms
+def stretched_methane(factor=1.15):
+    m = Molecule()
+    m.set_atoms(presets.methane())
+    for a in m.atoms[1:]:
+        a.position = a.position * factor
+    m.changed()
+    return m
+
+
+def test_relax_sets_bonds_to_the_covalent_radii_and_keeps_td():
+    """Cordero: C 0.76 + H 0.31 = 1.07 Å; the H-C-H angles stay tetrahedral."""
+    m = stretched_methane()
+    assert m.relax() == pytest.approx(1.09 * 1.15 - 1.07, abs=1e-6)     # H moves radially
+    for h in range(1, 5):
+        assert Internal((0, h)).value(m.positions) == pytest.approx(1.07, abs=1e-6)
+    assert m.analysis().description_group == 'Td'
+
+
+def test_relax_leaves_fixed_atoms_and_groups():
+    m = stretched_methane()
+    m.fix_atoms([1])                       # one H fixed: relax moves orbits, all four H stay
+    before = m.positions
+    assert m.relax() == 0.0 and np.allclose(m.positions, before)
+    m.fix_atoms([2], on=False)             # unfixing any member frees the orbit
+    assert m.fixed == []
+    m = Molecule()
+    m.set_atoms(presets.water())
+    m.group_atoms([0, 1])                  # O-H1 kept as it is, O-H2 goes to 0.97 Å
+    m.relax()
+    assert Internal((0, 1)).value(m.positions) == pytest.approx(0.9572, abs=1e-3)
+
+
+def test_groups_select_and_renumber():
+    m = Molecule()
+    m.set_atoms(presets.ammonia())
+    assert m.group_atoms([1, 2]) and m.with_groups([2]) == [2, 1]
+    assert not m.group_atoms([3])
+    m.group_atoms([2, 3])                  # 2 leaves its old group, which dies
+    assert m.groups == [(2, 3)]
+    m.delete([1])
+    assert m.groups == [(1, 2)]
+    assert m.ungroup([2]) and m.groups == []
+
+
+def test_fixed_atoms_do_not_move():
+    m = Molecule()
+    m.set_atoms(presets.water())
+    m.fix_atoms([2])
+    before = m.positions
+    m.move_atom(2, before[2] + 0.5)
+    grabbed = m.grab([1, 2])
+    assert sorted(m.move_grabbed(grabbed, np.array([0.3, 0, 0]))) == [1, 2]
+    assert np.allclose(m.positions[2], before[2]) and not np.allclose(m.positions[1], before[1])
+    assert 'fixed' in m.set_measurement([0, 2], 1.2)
