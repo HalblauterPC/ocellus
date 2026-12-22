@@ -87,7 +87,10 @@ corner list the mouse commands of the current tool (View ▾, ?).
   numbers (N); Fit (F); dark mode (Ctrl+D); text size (Ctrl +, −, 0). The cube in the corner
   turns the view: click a face, an edge or a corner to look along it.
 - The atom list shows one row per orbit (×n); expand it for the images. Selecting an atom rings
-  its images in the view.
+  its images in the view. Locked, with **free parameters** on, an orbit shows only the
+  coordinates it can change without leaving its site (axis: z; σv(xz): x and z; a tilted plane:
+  r, the distance from the axis, and z; at the centre: none); editing one moves the orbit.
+  Together they are the totally symmetric coordinates (ferrocene: 4, its 4 A1g modes).
 
 ## Code
 

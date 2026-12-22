@@ -588,3 +588,26 @@ def test_raster_figure_is_three_times_the_crop(window, tmp_path, suffix):
     (o,), _ = canvas.project(window.molecule.positions[:1])          # the oxygen's centre
     oxygen = image.pixelColor(round(3 * (o[0] - rect.x())), round(3 * (o[1] - rect.y())))
     assert oxygen.alpha() == 255 and oxygen.red() > oxygen.green() + 60    # red
+
+
+def test_atom_list_shows_free_parameters_when_locked(window):
+    """Paul (2026-12-21): the free parameters as an alternative to x/y/z."""
+    window.load_preset('Ammonia (C3v)')
+    molecule, panel = window.molecule, window.panel
+    molecule.lock(True)
+    panel.refresh()
+    tree = panel.tree
+    assert tree.headerItem().text(2) == 'free'
+    n = next(i for i, a in enumerate(molecule.atoms) if a.element == 'N')
+    h = next(i for i in sorted(panel._items) if molecule.atoms[i].element == 'H'
+             and panel._items[i].parent() is None)
+    assert [panel._items[n].text(c) for c in (2, 3, 4)] == ['z 0.00000', '', '']
+    assert panel._items[h].text(2).startswith('x ') and panel._items[h].text(3).startswith('z ')
+    image = panel._items[h].child(0)
+    assert [image.text(c) for c in (2, 3, 4)] == ['', '', '']
+    panel._items[h].setText(2, 'x = 1.0')                 # as typed in the cell
+    h = next(i for i, a in enumerate(molecule.atoms) if a.element == 'H' and i in
+             [u for u in molecule.analysis().unique])
+    assert {n: v for n, _, v in molecule.free_parameters(h)}['x'] == pytest.approx(1.0)
+    panel.free_box.setChecked(False)
+    assert tree.headerItem().text(2) == 'x'

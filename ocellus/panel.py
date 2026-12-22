@@ -37,6 +37,7 @@ from .theme import lock_pixmap
 
 COLUMNS = ['#', 'Atom', 'x', 'y', 'z', 'Site', 'Γ (orbit)']
 ATOM = Qt.UserRole              # item data: the atom index
+PARAMETER = Qt.UserRole + 1     # item data per coordinate column: the free parameter's name
 EDITABLE_COLUMNS = {1, 2, 3, 4}
 COORDINATE_COLUMNS = {2, 3, 4}
 
@@ -67,7 +68,8 @@ class Panel(QWidget):
         layout.setSpacing(8)
         layout.addWidget(self._group_card())
         layout.addWidget(self._character_table_section())
-        layout.addLayout(self._row(caption('ATOMS'), None, self._expand_all_box()))
+        layout.addLayout(self._row(caption('ATOMS'), None, self._free_box(),
+                                   self._expand_all_box()))
         layout.addWidget(self._atom_tree(), 3)
         self.tree.setMinimumHeight(150)
         layout.addWidget(self._measure_row())
@@ -185,6 +187,19 @@ class Panel(QWidget):
         self.expand_all.setToolTip('Show the symmetry images under each orbit')
         self.expand_all.toggled.connect(self._expand_all)
         return self.expand_all
+
+    def _free_box(self):
+        self.free_box = QCheckBox('free parameters', checked=True)
+        self.free_box.setToolTip('Locked: each orbit shows only the coordinates it can change '
+                                 'without leaving its site (axis: z; plane: two; r = distance '
+                                 'from the axis); editing one moves the orbit')
+        self.free_box.toggled.connect(lambda _: self.refresh())
+        return self.free_box
+
+    def _free_mode(self):
+        """The coordinate columns show free parameters (locked build mode)."""
+        molecule = self.molecule
+        return self.free_box.isChecked() and bool(molecule.locked_group) and not molecule.displacing
 
     def _expand_all(self, on):
         self.tree.expandAll() if on else self.tree.collapseAll()
@@ -309,14 +324,33 @@ class Panel(QWidget):
         mono, muted = QFont('DejaVu Sans Mono', 10), QColor(theme.muted)
         self._items = {}
 
+        free_mode = self._free_mode()
+        tree.setHeaderLabels(COLUMNS[:2] + (['free', '', ''] if free_mode else COLUMNS[2:5])
+                             + COLUMNS[5:])
+
+        def number_text(v):
+            return f'{v + 0.0 if abs(v) >= 5e-6 else 0.0:.5f}'
+
+        def coordinates(i, unique):
+            if not free_mode:
+                return [number_text(v) for v in atoms[i].position], [None] * 3
+            if not unique:
+                return [''] * 3, [None] * 3          # images follow
+            params = self.molecule.free_parameters(i)
+            texts = [f'{name} {number_text(value)}' for name, _, value in params]
+            names = [name for name, _, _ in params]
+            return texts + [''] * (3 - len(texts)), names + [None] * (3 - len(names))
+
         def row(i, parent, unique, count):
             number = f'{i + 1}' + (f'  ×{count}' if count > 1 else '')
-            cells = [number, atoms[i].label,
-                     *(f'{v + 0.0 if abs(v) >= 5e-6 else 0.0:.5f}' for v in atoms[i].position),
+            texts, names = coordinates(i, unique)
+            cells = [number, atoms[i].label, *texts,
                      result.site_group[i] if result.site_group else '',
                      result.orbit_irreps[i] if result.orbit_irreps else '']
             item = QTreeWidgetItem(parent, cells)
             item.setData(0, ATOM, i)
+            for column, name in zip(sorted(COORDINATE_COLUMNS), names):
+                item.setData(column, PARAMETER, name)
             item.setToolTip(len(cells) - 1, cells[-1])        # long Γ are elided
             item.setFlags(item.flags() | Qt.ItemIsEditable)
             for column in range(len(cells)):
@@ -571,6 +605,8 @@ class Panel(QWidget):
 
     def _edit(self, item, column):
         """Double click: only the label and the coordinates are editable."""
+        if column in COORDINATE_COLUMNS and self._free_mode() and not item.data(column, PARAMETER):
+            return                       # fixed by symmetry
         if column in EDITABLE_COLUMNS:
             self.tree.editItem(item, column)
 
@@ -581,6 +617,10 @@ class Panel(QWidget):
         try:
             if column == 1:
                 self.molecule.set_label(i, *parse_label(text))
+            elif column in COORDINATE_COLUMNS and item.data(column, PARAMETER):
+                name = item.data(column, PARAMETER)
+                value = float(text.replace('=', ' ').split()[-1])      # "r 1.2", "r = 1.2", "1.2"
+                self.molecule.set_free_parameter(i, name, value)
             elif column in COORDINATE_COLUMNS:
                 position = self.molecule.atoms[i].position.copy()
                 position[column - 2] = float(text)

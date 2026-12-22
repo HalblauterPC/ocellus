@@ -352,6 +352,48 @@ def _spacing(x, operations):
     return d[d > 1e-6].min(initial=np.inf)
 
 
+def free_parameters(name, position, tol=1e-6):
+    """The coordinates an atom at ``position`` (standard frame of group
+    ``name``) can change without leaving its site: [(name, unit vector)], an
+    orthonormal basis of the space its site group fixes; a coordinate's value
+    is vector · position.  Names: Cartesian where the site allows it (axis z,
+    plane xz: x and z); on a plane holding a Cartesian axis but no other, that
+    axis and r, the signed distance from it within the plane; along any other
+    axis r; otherwise a, b.  r points towards the atom (r ≥ 0)."""
+    x = np.asarray(position, float)
+    fixed = _fixed_projector(_stabiliser(pg.standard_operations(name), x, tol))
+    values, vectors = np.linalg.eigh((fixed + fixed.T) / 2)
+    free = vectors[:, values > 0.5].T                       # rows: orthonormal basis
+    axes = np.eye(3)
+
+    def towards_atom(v):
+        d = float(v @ x)
+        if abs(d) > 1e-9:
+            return v * np.sign(d)
+        return v * np.sign(v[np.argmax(np.abs(v) > 1e-9)])     # canonical sign
+
+    def cartesian(v):
+        k = int(np.argmax(np.abs(v)))
+        return k if abs(abs(v[k]) - 1) < 1e-9 else None
+
+    if len(free) == 0:
+        return []
+    if len(free) == 3:
+        return [(c, axes[k]) for k, c in enumerate('xyz')]
+    if len(free) == 1:
+        k = cartesian(free[0])
+        return [('xyz'[k], axes[k])] if k is not None else [('r', towards_atom(free[0]))]
+    normal = np.cross(free[0], free[1])
+    k = cartesian(normal)
+    if k is not None:                                       # a coordinate plane
+        return [(c, axes[j]) for j, c in enumerate('xyz') if j != k]
+    for k in (2, 0, 1):                                     # a plane holding one axis
+        if abs(normal[k]) < 1e-9:
+            radial = np.cross(normal, axes[k])
+            return [('r', towards_atom(radial / np.linalg.norm(radial))), ('xyz'[k], axes[k])]
+    return [('a', free[0]), ('b', free[1])]
+
+
 def site_choices(name, position):
     """Every kind of site of group ``name`` (standard frame) for an atom at
     ``position``: on the centre, an axis or a plane, or general.  Each choice

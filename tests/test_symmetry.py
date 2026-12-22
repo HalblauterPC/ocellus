@@ -4,6 +4,7 @@ import pytest
 
 from ocellus import pointgroups as pg
 from ocellus import presets
+from ocellus import symmetry as sym
 from ocellus.analysis import analyze, standard_coordinates
 from ocellus.elements import Atom
 from ocellus.io import read_qray, write_qray
@@ -193,3 +194,51 @@ def test_set_site_grows_and_merges_the_orbit():
     m.undo()
     m.undo()
     assert len(m.atoms) == 4
+
+
+# ------------------------------------------------------------ free parameters
+def names_and_values(name, x):
+    return [(n, round(float(v @ np.asarray(x, float)), 6))
+            for n, v in sym.free_parameters(name, x)]
+
+
+def test_free_parameters_by_site():
+    """By hand: centre none; C3v axis z; σv(xz) x and z; Td's C3 axis r = |x|;
+    a D5d σd plane not on a coordinate plane: r = sqrt(x² + y²) and z; C1 x y z."""
+    assert sym.free_parameters('Td', [0, 0, 0]) == []
+    assert names_and_values('C3v', [0, 0, 0.12]) == [('z', 0.12)]
+    assert names_and_values('C3v', [0.94, 0, 0.39]) == [('x', 0.94), ('z', 0.39)]
+    h = 0.629 * np.ones(3)
+    assert names_and_values('Td', h) == [('r', round(float(np.linalg.norm(h)), 6))]
+    c = [1.15 * np.cos(np.pi / 10), 1.15 * np.sin(np.pi / 10), 1.7]     # on a σd of D5d
+    assert names_and_values('D5d', c) == [('r', 1.15), ('z', 1.7)]
+    assert names_and_values('C1', [1, 2, 3]) == [('x', 1), ('y', 2), ('z', 3)]
+
+
+def test_free_parameters_are_orthonormal_and_fixed_by_the_site():
+    for name, x in (('Oh', [1.0, 1.0, 0.0]), ('Ih', [0.3, 0.0, 1.1]), ('D5d', [1.0, 0.4, 1.7])):
+        vectors = np.array([v for _, v in sym.free_parameters(name, x)])
+        assert np.allclose(vectors @ vectors.T, np.eye(len(vectors)))
+        site = [g for g in pg.standard_operations(name) if np.allclose(g @ x, x)]
+        assert all(np.allclose(g @ v, v) for g in site for v in vectors)
+
+
+def test_setting_a_free_parameter_moves_the_orbit():
+    m = Molecule()
+    m.set_atoms(presets.methane())
+    m.lock(True)
+    h = next(i for i, a in enumerate(m.atoms) if a.element == 'H')
+    m.set_free_parameter(h, 'r', 1.2)
+    x = m.positions
+    assert [np.linalg.norm(x[i] - x[0]) for i in range(1, 5)] == pytest.approx([1.2] * 4)
+    assert m.analysis().description_group == 'Td'
+    m = Molecule()
+    m.set_atoms(presets.ammonia())
+    m.lock(True)
+    h = next(i for i, a in enumerate(m.atoms) if a.element == 'H')
+    z = m.atoms[h].position[2]
+    h = m.set_free_parameter(h, 'x', 1.0)
+    assert dict((n, v) for n, _, v in m.free_parameters(h)) == pytest.approx({'x': 1.0, 'z': z})
+    assert len(m.atoms) == 4 and m.analysis().description_group == 'C3v'
+    with pytest.raises(ValueError):
+        m.set_free_parameter(h, 'y', 0.5)

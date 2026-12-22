@@ -723,6 +723,24 @@ class Molecule:
         return moved
 
     # ------------------------------------------------------------------ sites
+    def free_parameters(self, i):
+        """[(name, vector, value)] of atom i's free coordinates (locked build
+        mode, standard frame; see symmetry.free_parameters), else None."""
+        if not self.locked_group or self.displacing:
+            return None
+        x = self.atoms[i].position
+        return [(n, v, float(v @ x)) for n, v in sym.free_parameters(self.locked_group, x)]
+
+    def set_free_parameter(self, i, name, value):
+        """Set atom i's free coordinate ``name``: the orbit moves, the site and
+        the other coordinates stay.  Returns atom i's index afterwards."""
+        params = {n: (v, old) for n, v, old in self.free_parameters(i) or []}
+        if name not in params:
+            raise ValueError(f'{name} is not free for atom {i + 1}')
+        v, old = params[name]
+        self.push_undo()
+        return self.move_atom(i, self.atoms[i].position + (value - old) * v)
+
     def site_choices(self, i):
         """Locked build mode: the kinds of site atom i's orbit can take
         (symmetry.Site), else []."""
