@@ -8,18 +8,22 @@ from __future__ import annotations
 from math import cos, pi, sin
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QMarginsF, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
     QImage,
+    QPageSize,
     QPainter,
     QPainterPath,
+    QPdfWriter,
     QPen,
+    QPicture,
     QPixmap,
     QPolygonF,
 )
+from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import QWidget
 
 from . import pointgroups as pg
@@ -66,6 +70,9 @@ CAP_POINTS = 13         # points on the half ellipse closing a stick
 SEAM_OVERLAP = 0.8      # px the first stick half reaches under the second
 
 
+FIGURE_DPI = 96         # the resolution QPicture records at
+
+
 def clip_half_plane(points, origin, direction):
     """The part of a polygon (n, 2) on the side of the line through ``origin``
     that ``direction`` points to (Sutherland-Hodgman, one edge)."""
@@ -106,6 +113,7 @@ class Canvas(QWidget):
         self.show = dict(planes=False, axes=False, inversion=False, numbers=False,
                          images='faded', hints=True)
         self.selection: list[int] = []
+        self.figure = False                 # drawing a figure (save_figure), not the screen
         self.arrows_on = None               # atom carrying the x, y, z arrows (right-click menu)
         self.hover = None
         self._press = None                  # (x, y, button, modifiers) while a button is down
@@ -184,6 +192,13 @@ class Canvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(self.rect(), QBrush(self._paper))
+        self._draw_scene(painter)
+        painter.end()
+
+    def _draw_scene(self, painter):
+        """Everything on the paper.  As a figure (``self.figure``) only the
+        molecule, its symmetry elements and displacements: no selection, hover,
+        preview, measurements, arrows, hints, triad or cube."""
         try:
             result = self.molecule.analysis()
         except Exception:        # a half-edited molecule must still draw
@@ -191,11 +206,15 @@ class Canvas(QWidget):
         if result is not None and self.molecule.atoms and (
                 result.orbit is None or len(result.orbit) != len(self.molecule.atoms)):
             result = None
-        primitives = self._atom_and_bond_primitives(result) + self._preview_primitives()
+        primitives = self._atom_and_bond_primitives(result)
+        if not self.figure:
+            primitives += self._preview_primitives()
         if result is not None and result.operations is not None and len(result.operations) > 1:
             primitives += self._symmetry_primitives(result)
         for _, _, draw in sorted(primitives, key=lambda t: (t[0], t[1])):
             draw(painter)
+        if self.figure:
+            return
         if self._rubber_band is not None:
             painter.setPen(QPen(QColor(self.theme.accent), 2, Qt.DashLine))
             painter.drawLine(point(self._rubber_band[0]), point(self._rubber_band[1]))
@@ -212,6 +231,65 @@ class Canvas(QWidget):
         self._draw_hint(painter)
         self._draw_triad(painter)
         self._draw_cube(painter)
+
+    # ----------------------------------------------------------------- figure
+    FIGURE_MARGIN = 12      # px around the drawing
+
+    def figure_picture(self):
+        """The view as a figure, recorded as vector commands, and the rectangle
+        it covers (with a margin)."""
+        picture = QPicture()
+        painter = QPainter(picture)
+        painter.setRenderHint(QPainter.Antialiasing)
+        self.figure = True
+        try:
+            self._draw_scene(painter)
+        finally:
+            self.figure = False
+            painter.end()
+        # the painted pixels give the extent (QPicture.boundingRect is unreliable)
+        image = QImage(self.size(), QImage.Format_ARGB32)
+        image.fill(Qt.transparent)
+        probe = QPainter(image)
+        picture.play(probe)
+        probe.end()
+        bits = image.constBits()
+        alpha = np.frombuffer(bits, np.uint8).reshape(image.height(), image.bytesPerLine())
+        alpha = alpha[:, 3:4 * image.width():4]                 # ARGB32 little-endian: A last
+        rows, cols = np.nonzero(alpha)
+        if not len(rows):
+            return picture, QRect(0, 0, 1, 1)
+        m = self.FIGURE_MARGIN
+        return picture, QRect(int(cols.min()) - m, int(rows.min()) - m,
+                              int(cols.max() - cols.min()) + 1 + 2 * m,
+                              int(rows.max() - rows.min()) + 1 + 2 * m)
+
+    def save_figure(self, path):
+        """Write the view as a vector figure: SVG or PDF by the extension,
+        cropped to the drawing, on no background (PDF: the white page)."""
+        path = str(path)
+        picture, rect = self.figure_picture()
+        if path.lower().endswith('.pdf'):
+            # a QPicture scales by the device's resolution against its own (the
+            # screen's, 96 dpi): both devices get 96 dpi, the page is in points
+            device = QPdfWriter(path)
+            device.setResolution(FIGURE_DPI)
+            device.setPageSize(QPageSize(QSizeF(rect.size()) * 72 / FIGURE_DPI, QPageSize.Point))
+            device.setPageMargins(QMarginsF(0, 0, 0, 0))
+            device.setCreator('Ocellus')
+        elif path.lower().endswith('.svg'):
+            device = QSvgGenerator()
+            device.setFileName(path)
+            device.setResolution(FIGURE_DPI)
+            device.setSize(rect.size())
+            device.setViewBox(QRect(0, 0, rect.width(), rect.height()))
+            device.setTitle('Ocellus figure')
+        else:
+            raise ValueError(f'a figure is .svg or .pdf, not {path}')
+        painter = QPainter(device)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(-rect.topLeft())
+        picture.play(painter)
         painter.end()
 
     def _draw_measurement(self, painter):
@@ -525,6 +603,12 @@ class Canvas(QWidget):
         """Paint ``draw`` opaquely into a layer, then lay the layer down
         translucently: overlapping parts (shading, rims) keep their look instead
         of mixing with each other."""
+        if self.figure:          # vector output: no bitmap layer, overlaps mix a little
+            painter.save()
+            painter.setOpacity(self.TRANSLUCENT)
+            draw(painter)
+            painter.restore()
+            return
         ratio = painter.device().devicePixelRatioF()
         rect = rect.toAlignedRect()
         image = QImage(rect.size() * ratio, QImage.Format_ARGB32_Premultiplied)
@@ -547,7 +631,7 @@ class Canvas(QWidget):
         atom = self.molecule.atoms[i]
         r = ball_radius(atom.element) * self.zoom
         rim_width = min(max(0.10 * r, 1.4), 6.0)
-        if i in self._pinned:            # fixed for good: a heavy rim
+        if i in self._pinned and not self.figure:      # fixed for good: a heavy rim
             rim_width *= 2.2
         if self._translucent(faded):
             reach = r + rim_width + 2
@@ -556,7 +640,9 @@ class Canvas(QWidget):
                 lambda p: self._draw_ball(p, atom, centre, r, rim_width, faded))
         else:
             self._draw_ball(painter, atom, centre, r, rim_width, faded)
-        if i in self.selection or i == self.hover:
+        if self.figure:
+            pass
+        elif i in self.selection or i == self.hover:
             style = Qt.DashLine if i in self.selection else Qt.SolidLine
             painter.setPen(QPen(QColor(self.theme.accent), 2.2, style))
             painter.setBrush(Qt.NoBrush)

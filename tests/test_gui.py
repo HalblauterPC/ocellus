@@ -489,3 +489,69 @@ def test_no_black_sticks_seen_from_the_side(window):
                     if abs(pixel.lightness() - outline.lightness()) < 25:
                         black.append((relaxed, zoom, i, j))
     assert checked > 100 and black == []
+
+
+# ------------------------------------------------------------------- figures
+def figure_pixels(canvas):
+    picture, rect = canvas.figure_picture()
+    image = QtGui.QImage(rect.size(), QtGui.QImage.Format_ARGB32)
+    image.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(image)
+    painter.translate(-rect.topLeft())
+    picture.play(painter)
+    painter.end()
+    return rect, image
+
+
+@pytest.mark.parametrize('style', ['faded', 'translucent'])
+def test_svg_figure_is_vector_and_cropped(window, tmp_path, style):
+    """Paul (2026-12-21): SVG/PDF export.  Vector only: no embedded bitmap,
+    also for translucent images (on screen they are bitmap layers)."""
+    import xml.etree.ElementTree as ET
+    window.load_preset('Ferrocene, staggered (D5d)')
+    canvas = window.canvas
+    canvas.show['images'] = style
+    canvas.show['numbers'] = True
+    canvas.save_figure(tmp_path / 'f.svg')
+    root = ET.parse(tmp_path / 'f.svg').getroot()
+    tags = {e.tag.split('}')[1] for e in root.iter()}
+    assert 'image' not in tags and 'path' in tags and 'text' in tags
+    _, rect = canvas.figure_picture()
+    assert root.get('viewBox') == f'0 0 {rect.width()} {rect.height()}'
+    assert rect.width() < canvas.width() and rect.height() < canvas.height()
+
+
+def test_pdf_figure_page_is_the_crop(window, tmp_path):
+    import re
+    window.load_preset('Benzene (D6h)')
+    canvas = window.canvas
+    canvas.show['images'] = 'translucent'
+    canvas.save_figure(tmp_path / 'f.pdf')
+    data = (tmp_path / 'f.pdf').read_bytes()
+    assert data.startswith(b'%PDF') and b'/Subtype /Image' not in data
+    box = [float(v) for v in re.search(rb'/MediaBox \[([^\]]+)\]', data).group(1).split()]
+    _, rect = canvas.figure_picture()
+    assert box[2] - box[0] == pytest.approx(rect.width() * 72 / 96, abs=0.5)
+    assert box[3] - box[1] == pytest.approx(rect.height() * 72 / 96, abs=0.5)
+
+
+def test_figure_leaves_out_the_interaction(window):
+    """Selection, hover, measurement, arrows, hints, triad and cube are not in
+    a figure: with them on, the figure is the same picture."""
+    window.load_preset('Water (C2v)')
+    canvas = window.canvas
+    plain = figure_pixels(canvas)
+    canvas.set_selection([0, 1, 2])
+    canvas.hover = 1
+    canvas.show_arrows(0)
+    rect, image = figure_pixels(canvas)
+    assert rect == plain[0] and image == plain[1]
+
+
+def test_figure_menu_entry_writes_the_file(window, tmp_path, monkeypatch):
+    window.load_preset('Water (C2v)')
+    target = tmp_path / 'water'
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getSaveFileName',
+                        lambda *a, **k: (str(target), 'PDF figure (*.pdf)'))
+    window.export_figure()
+    assert (tmp_path / 'water.pdf').read_bytes().startswith(b'%PDF')
