@@ -5,8 +5,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen, QPixmap
 
 
 @dataclass(frozen=True)
@@ -193,3 +193,28 @@ QToolButton#section {{ border: none; color: {t.muted}; font-size: {px(11)}; font
               letter-spacing: 1px; padding: 0; }}
 QToolButton#section:hover {{ color: {t.ink}; }}
 """
+
+
+def lock_pixmap(color, size=16, ratio=2.0):
+    """A padlock in one colour (the emoji is always yellow): a shackle arc
+    over a rounded body with a keyhole cut out."""
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.Antialiasing)
+    ink = QColor(color)
+    s = size / 16
+    p.setPen(QPen(ink, 1.8 * s))
+    p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(4.5 * s, 1.5 * s, 7 * s, 9 * s), 0, 180 * 16)     # shackle
+    for x in (4.5, 11.5):                                              # shackle legs
+        p.drawLine(QPointF(x * s, 6 * s), QPointF(x * s, 8 * s))
+    p.setPen(Qt.NoPen)
+    p.setBrush(ink)
+    p.drawRoundedRect(QRectF(2.5 * s, 7.5 * s, 11 * s, 7.5 * s), 1.5 * s, 1.5 * s)   # body
+    p.setCompositionMode(QPainter.CompositionMode_Clear)
+    p.drawEllipse(QRectF(7 * s, 9.5 * s, 2 * s, 2 * s))                          # keyhole
+    p.drawRect(QRectF(7.6 * s, 11 * s, 0.8 * s, 2 * s))
+    p.end()
+    return pixmap

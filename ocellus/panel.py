@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from . import pointgroups as pg
 from .elements import parse_label
 from .io import read_qray, write_qray
+from .theme import lock_pixmap
 
 COLUMNS = ['#', 'Atom', 'x', 'y', 'z', 'Site', 'Γ (orbit)']
 ATOM = Qt.UserRole              # item data: the atom index
@@ -95,7 +96,9 @@ class Panel(QWidget):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(14, 8, 14, 10)
         self.lock_badge = caption('')
-        layout.addLayout(self._row(caption('DESCRIPTION GROUP'), None, self.lock_badge))
+        self.lock_icon = QLabel()                 # a drawn padlock (the emoji is yellow)
+        layout.addLayout(self._row(caption('DESCRIPTION GROUP'), None, self.lock_icon,
+                                   self.lock_badge))
         self.group_label = QLabel('C1', objectName='group', textFormat=Qt.RichText)
         self.details = QLabel('', objectName='sub', textFormat=Qt.RichText, wordWrap=True)
         layout.addWidget(self.group_label)
@@ -229,7 +232,12 @@ class Panel(QWidget):
             reference = group_html(molecule.reference_group)
             self.lock_badge.setText(f'DISPLACED FROM {reference}')
         else:
-            self.lock_badge.setText('🔒 LOCKED' if locked else '')
+            self.lock_badge.setText('LOCKED' if locked else '')
+        if locked and not molecule.displacing:
+            scale = self.main_window.ui_scale
+            self.lock_icon.setPixmap(lock_pixmap(self.main_window.theme.muted, round(12 * scale)))
+        else:
+            self.lock_icon.clear()
         self._fill_group_box(result)
         self.frame_button.setEnabled(not locked and result.frame_count > 1)
         if result.description_group != self._table_group:

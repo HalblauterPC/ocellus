@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -28,7 +28,7 @@ from .io import read_qray, read_xyz, scan_block, write_xyz
 from .molecule import Molecule
 from .panel import Panel
 from .presets import PRESETS
-from .theme import DARK, THEMES, palette, stylesheet, system_theme
+from .theme import DARK, THEMES, lock_pixmap, palette, stylesheet, system_theme
 
 BRUSH_LABELS = ['H', 'C', 'N', 'O', 'F', 'H(2)', 'H*', 'B', 'Si', 'P', 'S', 'Cl', 'Br', 'I',
                 'Li', 'Na', 'Fe', 'Cu']
@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(stylesheet(theme, self.ui_scale))
         self.canvas.ui_scale = self.ui_scale
         self.canvas.set_theme(theme)
+        self.lock_action.setIcon(QIcon(lock_pixmap(theme.ink, round(12 * self.ui_scale))))
         self.panel.refresh()
 
     def _toggle_dark(self, on):
@@ -122,6 +123,7 @@ class MainWindow(QMainWindow):
 
     def _build_toolbar(self):
         bar = QToolBar('tools', movable=False)
+        bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)     # only Lock has an icon
         self.addToolBar(Qt.TopToolBarArea, bar)
         tool_group = QActionGroup(self, exclusive=True)
         self.tool_actions = {}
@@ -139,7 +141,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.brush_box)
         bar.addSeparator()
         self.lock_action = self._action(
-            bar, '🔒 Lock', 'Build: edit the unique atoms, images follow. '
+            bar, 'Lock', 'Build: edit the unique atoms, images follow. '
             'Displace: an atom moves with its orbit, inside its irrep', self._lock,
             checkable=True, shortcut='L')
         self.displace_action = self._action(

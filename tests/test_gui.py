@@ -555,3 +555,15 @@ def test_figure_menu_entry_writes_the_file(window, tmp_path, monkeypatch):
                         lambda *a, **k: (str(target), 'PDF figure (*.pdf)'))
     window.export_figure()
     assert (tmp_path / 'water.pdf').read_bytes().startswith(b'%PDF')
+
+
+def test_lock_icon_is_in_the_ink_colour(window):
+    """Paul (2026-12-22): the lock symbol black/white, not the yellow emoji."""
+    from ocellus.theme import DARK
+    for theme in (window.theme, DARK):
+        window.apply_theme(theme)
+        image = window.lock_action.icon().pixmap(32, 32).toImage()
+        colours = {image.pixelColor(x, y).name() for x in range(image.width())
+                   for y in range(image.height()) if image.pixelColor(x, y).alpha() == 255}
+        assert colours == {QtGui.QColor(theme.ink).name()}
+    assert '🔒' not in window.lock_action.text() + window.panel.lock_badge.text()
