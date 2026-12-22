@@ -1,5 +1,5 @@
-"""Simple chemistry guesses for Relax: bonds limited by valence, bond orders
-from the free valences, ideal lengths and angles.
+"""Simple chemistry guesses for the view and Relax: bonds limited by valence,
+hydrogen bonds, bond orders from the free valences, ideal lengths and angles.
 
 Not a force field: only rules of thumb that make a sketch look like a
 molecule, applied under the symmetry of the sketch.  Equivalent atoms get the
@@ -13,8 +13,14 @@ from .elements import covalent_radius, ideal_angle, period_and_group, valence_el
 from .internals import Contacts, Internal, Target
 
 BOND_RATIO = 1.3        # a bond is at most this times the sum of the covalent radii
-                        # (benzene's meta C-C is 1.59); an atom left without a bond
-                        # still joins its nearest partner
+                        # (benzene's meta C-C is 1.59)
+SNUG = 1.2              # atoms with a common neighbour bond only below this ratio
+                        # (I...I in CI4 is 1.26)
+SHARED = 1.05           # a proton is shared if its two distances differ by less
+# Bondi's van der Waals radii (Å) of hydrogen and the usual acceptors
+VDW_RADIUS = {'H': 1.20, 'N': 1.55, 'O': 1.52, 'F': 1.47, 'S': 1.80, 'Cl': 1.75}
+H_BOND_RATIO = 0.9      # H...O up to 2.45 Å
+H_BOND_ANGLE = 120.0    # degrees at H
 TIE = 1e-6              # pairs this close in ratio are taken together (symmetry)
 PAULING = 0.71          # Å: d(n) = d(1) - 0.71 log10(n) for bond order n
 CONTACT = 1.5           # atoms not bonded and with no common neighbour: ≥ this × d(1)
@@ -40,45 +46,142 @@ def is_metal(element):
     return valence_electrons(element) is None
 
 
-def bonds(elements, positions):
-    """Bonded pairs (i, j), i < j.  Pairs are taken by increasing distance over
-    the sum of the radii, up to BOND_RATIO (pairs of two one-bond atoms
-    last), while both atoms have room
-    (capacity); pairs tied within TIE go in together, so equivalent bonds are
-    never split.  An atom still without a bond is joined to the nearest atom
-    with room left."""
-    n = len(elements)
-    x = np.asarray(positions, float)
+def has_open_site(element):
+    """Takes one bond beyond its valence, by a lone pair (H3O+, R-NH3+) or an
+    empty orbital (BH4-).  Not H, the alkali metals or carbon and its group."""
+    valence = valence_electrons(element)
+    return valence is not None and valence >= 3 and valence != 4
+
+
+def is_ion_like(element):
+    """Metals, and the alkali and alkaline earth elements."""
+    return is_metal(element) or (element not in ('H', 'He') and valence_electrons(element) <= 2)
+
+
+def _ratios(elements, positions):
+    """Distances and distances over the sum of the covalent radii, (n, n)."""
+    x = np.asarray(positions, float).reshape(-1, 3)
     radius = np.array([covalent_radius(e) for e in elements])
-    room = [capacity(e) for e in elements]
     dist = np.linalg.norm(x[:, None] - x[None], axis=2)
-    ratio = dist / (radius[:, None] + radius[None])
+    return dist, dist / (radius[:, None] + radius[None])
+
+
+def bonds(elements, positions, join_lone=False):
+    """Bonded pairs (i, j), i < j, up to BOND_RATIO times the radii: the
+    shortest first, while both atoms have room (``capacity``; pairs of two
+    one-bond atoms last), then those that use an open site.  Pairs tied within
+    TIE go in together, so equivalent bonds are never split.  A proton midway
+    between two atoms is bonded to both.  With ``join_lone`` an atom still
+    without a bond is joined to the nearest atom with room left, however far."""
+    n = len(elements)
+    _, ratio = _ratios(elements, positions)
+    room = [capacity(e) for e in elements]
+    spare = [int(has_open_site(e)) for e in elements]
+    neighbours = [set() for _ in range(n)]
     # two atoms with room for one bond each make a closed diatomic (H2, HF):
     # such pairs come after every pair with an atom that takes several bonds
-    pairs = sorted(((max(room[i], room[j]) == 1, ratio[i, j]), i, j)
-                   for i in range(n) for j in range(i + 1, n) if ratio[i, j] < BOND_RATIO)
-    chosen = []
+    near = sorted(((max(room[i], room[j]) == 1, ratio[i, j]), i, j)
+                  for i, j in np.argwhere(np.triu(ratio < BOND_RATIO, 1)).tolist())
+
+    def fits(i, j):
+        return room[i] > 0 and room[j] > 0
+
+    def fits_open_site(i, j):
+        """One atom has room, the other an open site (or a lone pair for a metal)."""
+        for a, b in ((i, j), (j, i)):
+            if room[a] > 0 and room[b] <= 0:
+                if is_metal(elements[a]):
+                    return has_open_site(elements[b])
+                return spare[b] > 0 and not is_ion_like(elements[a])
+        return False
+
+    def join(i, j):
+        _use(room, elements, i, j)
+        for a, b in ((i, j), (j, i)):
+            if room[a] < 0 and not is_metal(elements[b]):
+                spare[a] = 0
+        neighbours[i].add(j)
+        neighbours[j].add(i)
+
+    for allowed in (fits, fits_open_site):
+        for tied in _ties(near):
+            for i, j in [p for p in tied if p[1] not in neighbours[p[0]] and allowed(*p)
+                         and not (ratio[p] > SNUG and neighbours[p[0]] & neighbours[p[1]])]:
+                join(i, j)
+    for h in range(n):
+        if elements[h] == 'H' and len(neighbours[h]) == 1:
+            i, = neighbours[h]
+            for j in np.where(ratio[h] < min(SHARED * ratio[h, i], BOND_RATIO))[0].tolist():
+                if j not in (h, i) and has_lone_pair(elements[i]) and has_lone_pair(elements[j]):
+                    join(h, j)
+    if join_lone:
+        for i in range(n):
+            if neighbours[i] or room[i] <= 0:
+                continue
+            partner = next((j for j in np.argsort(ratio[i]).tolist() if j != i and room[j] > 0),
+                           None)
+            if partner is not None:
+                join(i, partner)
+    return [(i, j) for i in range(n) for j in sorted(neighbours[i]) if i < j]
+
+
+def _ties(near):
+    """Runs of pairs with the same key within TIE, from sorted [(key, i, j)]."""
     k = 0
-    while k < len(pairs):
-        first = pairs[k][0]
-        tied = [(i, j) for key, i, j in pairs[k:] if key[0] == first[0]
-                and key[1] - first[1] < TIE]
-        k += len(tied)
-        taken = [(i, j) for i, j in tied if room[i] > 0 and room[j] > 0]   # room before
-        for i, j in taken:
-            _use(room, elements, i, j)
-        chosen += taken
-    bonded = {i for pair in chosen for i in pair}
-    for i in range(n):
-        if i in bonded or room[i] <= 0:
+    while k < len(near):
+        (kind, ratio), run = near[k][0], []
+        while k < len(near) and near[k][0][0] == kind and near[k][0][1] - ratio < TIE:
+            run.append(near[k][1:])
+            k += 1
+        yield run
+
+
+def has_lone_pair(element):
+    valence = valence_electrons(element)
+    return valence is not None and 5 <= valence <= 7
+
+
+def weak_bonds(elements, positions, pairs):
+    """Pairs (i, j), i < j, held together by less than a covalent bond, given the
+    bonds ``pairs``:
+
+    - hydrogen bonds D-H...A from N, O or F to an atom with a lone pair to spare,
+      closer than H_BOND_RATIO times the van der Waals radii and with an angle
+      at H above H_BOND_ANGLE; also both halves of a shared proton (in ``pairs``)
+    - a metal ion next to a lone pair, as close as a bond but beyond the valences"""
+    n = len(elements)
+    if n < 2:
+        return []
+    x = np.asarray(positions, float)
+    dist, ratio = _ratios(elements, x)
+    neighbours = [set() for _ in range(n)]
+    for i, j in pairs:
+        neighbours[i].add(j)
+        neighbours[j].add(i)
+    found = set()
+    acceptors = [a for a in range(n) if elements[a] in VDW_RADIUS and elements[a] != 'H'
+                 and len(neighbours[a]) <= capacity(elements[a])]
+    for h in range(n):
+        if elements[h] != 'H':
             continue
-        partners = [j for j in np.argsort(ratio[i]) if j != i and room[j] > 0]
-        if partners:
-            j = int(partners[0])
-            chosen.append((min(i, j), max(i, j)))
-            _use(room, elements, i, j)
-            bonded |= {i, j}
-    return sorted(set(chosen))
+        donors = [d for d in neighbours[h] if elements[d] in ('N', 'O', 'F')]
+        if len(neighbours[h]) == 2 and all(has_lone_pair(elements[d]) for d in neighbours[h]):
+            found |= {(h, d) for d in neighbours[h]}                    # shared proton
+        elif len(neighbours[h]) == 1 and donors:
+            d = donors[0]
+            for a in acceptors:
+                reach = H_BOND_RATIO * (VDW_RADIUS['H'] + VDW_RADIUS[elements[a]])
+                if a == d or not 0 < dist[h, a] < reach:
+                    continue
+                cosine = (x[d] - x[h]) @ (x[a] - x[h]) / (dist[h, d] * dist[h, a])
+                if cosine < np.cos(np.radians(H_BOND_ANGLE)):
+                    found.add((h, a))
+    for m in range(n):
+        if is_ion_like(elements[m]):
+            found |= {(m, a) for a in np.where(ratio[m] < BOND_RATIO)[0].tolist()
+                      if has_lone_pair(elements[a]) and a not in neighbours[m]
+                      and not neighbours[a] & neighbours[m]}
+    return sorted({(min(p), max(p)) for p in found})
 
 
 def _use(room, elements, i, j):
@@ -93,13 +196,18 @@ def _use(room, elements, i, j):
 
 def bond_orders(elements, pairs):
     """Bond order per pair: 1, raised while both atoms have free valence
-    (capacity minus bonds), atoms with the fewest options first."""
+    (capacity minus bonds), atoms with the fewest options first.  The bonds of a
+    hydrogen between two atoms (H5O2+, B2H6) are halves."""
     free = [0 if is_metal(e) else capacity(e) for e in elements]
     main = [(i, j) for i, j in pairs if not (is_metal(elements[i]) or is_metal(elements[j]))]
     for i, j in main:
         free[i] -= 1
         free[j] -= 1
     order = {p: 1 for p in pairs}
+    count = np.bincount([i for p in main for i in p], minlength=len(elements))
+    for i, j in main:       # hydrogen's one bond is divided among its partners
+        shares = max([count[a] for a in (i, j) if elements[a] == 'H'], default=1)
+        order[(i, j)] = 1 / shares
     while True:
         open_pairs = [p for p in main if free[p[0]] > 0 and free[p[1]] > 0 and order[p] < 3]
         if not open_pairs:
@@ -122,11 +230,11 @@ def bond_length(a, b, order=1):
 def relax_targets(elements, positions, ghosts=()):
     """Targets for Relax: bond lengths, ideal angles at main-group atoms,
     planarity across double bonds between trigonal atoms; and contacts between
-    atoms that are neither bonded nor share a neighbour.
+    atoms that are not bonded (nor by a weak bond) and share no neighbour.
     Returns (targets, contacts)."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
-    sub = bonds([elements[i] for i in real], x[real])
+    sub = bonds([elements[i] for i in real], x[real], join_lone=True)
     pairs = [(real[i], real[j]) for i, j in sub]
     orders = bond_orders(elements, pairs)
     neighbours = {i: [] for i in real}
@@ -161,6 +269,8 @@ def relax_targets(elements, positions, ghosts=()):
     for b, ns in neighbours.items():
         apart[b, ns] = apart[ns, b] = False
         apart[np.ix_(ns, ns)] = False
+    for i, j in weak_bonds([elements[i] for i in real], x[real], sub):
+        apart[real[i], real[j]] = apart[real[j], real[i]] = False
     i, j = np.where(np.triu(apart, 1))
     radius = np.array([covalent_radius(e) for e in elements])
     contacts = Contacts(np.stack([i, j], axis=1), CONTACT * (radius[i] + radius[j]),

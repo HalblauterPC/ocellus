@@ -69,6 +69,31 @@ def co2():
     return [Atom('C'), Atom('O', None, [0, 0, 1.16]), Atom('O', None, [0, 0, -1.16])]
 
 
+def water_dimer():
+    """Cs, typical distances: O-O 2.91 Å, nearly linear hydrogen bond."""
+    r, half = 0.96, 0.5 * 104.5 * pi / 180
+    tilt = 55 * pi / 180           # of the acceptor's bisector from the O-O line
+    x, y, z = r * cos(half) * sin(tilt), r * sin(half), 2.91 + r * cos(half) * cos(tilt)
+    free = 2 * half
+    return [Atom('O'), Atom('H', None, [0, 0, r]),
+            Atom('H', None, [r * sin(free), 0, r * cos(free)]),
+            Atom('O', None, [0, 0, 2.91]),
+            Atom('H', None, [-x, y, z]), Atom('H', None, [-x, -y, z])]
+
+
+def zundel():
+    """H5O2+ (C2 about z), typical distances: the proton midway, O-O 2.39 Å."""
+    r, half, lean = 0.97, 54.5 * pi / 180, 50 * pi / 180    # O-H, half of H-O-H, tilt off x
+    side = np.array([0, sqrt(0.5), sqrt(0.5)])
+    bisector = cos(lean) * pg.X_AXIS + sin(lean) * side
+    across = np.cross(pg.X_AXIS, side)
+    oxygen = 1.195 * pg.X_AXIS
+    water = [('O', oxygen)] + [
+        ('H', oxygen + r * (cos(half) * bisector + s * sin(half) * across)) for s in (1, -1)]
+    return [Atom('H')] + [Atom(e, None, c2 @ x) for c2 in
+                          pg.powers(pg.proper_rotation(pg.Z_AXIS, 2)) for e, x in water]
+
+
 PRESETS = {
     'Water (C2v)': water,
     'Ammonia (C3v)': ammonia,
@@ -79,4 +104,6 @@ PRESETS = {
     'SF6 (Oh)': sf6,
     'Ferrocene, staggered (D5d)': ferrocene,
     'CO2 (D∞h)': co2,
+    'Water dimer (Cs)': water_dimer,
+    'Zundel ion H5O2⁺': zundel,
 }

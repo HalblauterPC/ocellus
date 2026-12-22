@@ -113,6 +113,8 @@ def ideal_angle(element, neighbours):
     if valence is None or neighbours < 2:
         return None
     lone_pairs = max(0, min(valence - 4, valence - neighbours))
+    if period_and_group(element)[0] == 2:                      # octet: H3O+, NH4+
+        lone_pairs = min(lone_pairs, max(0, 4 - neighbours))
     return {2: 180.0, 3: 120.0, 4: TETRAHEDRAL_DEGREES}.get(neighbours + lone_pairs)
 
 

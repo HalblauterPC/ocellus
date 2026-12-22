@@ -11,7 +11,7 @@ from . import displacement as disp
 from . import pointgroups as pg
 from . import symmetry as sym
 from .analysis import analyze, standard_coordinates
-from .elements import Atom, covalent_radius
+from .elements import Atom
 
 
 class Grabbed(NamedTuple):
@@ -40,7 +40,6 @@ class Molecule:
     SNAP = 0.5          # Å: an atom whose image comes this close snaps onto the element (locked)
     CENTRE_SNAP = 0.4   # Å: atoms this close to the centre snap onto it (a sphere)
     UNDO_DEPTH = 200
-    BOND_FACTOR = 1.2   # bonded if closer than this times the sum of covalent radii
     RELAXED = 1e-3      # Å: a geometry this close to its relaxed form counts as relaxed
     DISPLACEMENT_TOL = 1e-4     # Å: detection tolerance against an exact reference
 
@@ -141,18 +140,21 @@ class Molecule:
         return result.centre, result.operations, result.perms
 
     def bonds(self):
-        """Pairs (i, j) of bonded atoms; ghost atoms have no bonds."""
+        """Pairs (i, j) of bonded atoms (``chemistry.bonds``); ghosts have none."""
+        return self._connections()[0]
+
+    def weak_bonds(self):
+        """Hydrogen bonds and ion contacts; a shared proton's bonds are also in ``bonds``."""
+        return self._connections()[1]
+
+    def _connections(self):
         if self._bonds is None:
-            self._bonds = []
-            if len(self.atoms) > 1:
-                p = self.positions
-                dist = np.linalg.norm(p[:, None] - p[None], axis=2)
-                radius = np.array([covalent_radius(a.element) for a in self.atoms])
-                real = np.array([not a.ghost for a in self.atoms])
-                bonded = ((dist < self.BOND_FACTOR * (radius[:, None] + radius[None]))
-                          & (dist > 0.3) & real[:, None] & real[None])
-                i, j = np.where(np.triu(bonded, 1))
-                self._bonds = list(zip(i.tolist(), j.tolist()))
+            real = [i for i, a in enumerate(self.atoms) if not a.ghost]
+            elements = [self.atoms[i].element for i in real]
+            x = self.positions[real] if real else np.zeros((0, 3))
+            pairs = chemistry.bonds(elements, x)
+            weak = chemistry.weak_bonds(elements, x, pairs)
+            self._bonds = tuple([(real[i], real[j]) for i, j in p] for p in (pairs, weak))
         return self._bonds
 
     def neighbours(self, i):

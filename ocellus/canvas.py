@@ -47,6 +47,7 @@ DISPLACEMENT_HINT = ('displacing · drag: move · lock or alt: the orbit moves i
 CURSORS = {'rotate': Qt.ArrowCursor, 'move': Qt.PointingHandCursor,
            'draw': Qt.CrossCursor, 'erase': Qt.PointingHandCursor}
 BOND_HALF_WIDTH = 0.105     # Å
+DOT_RADIUS, DOT_SPACING = 0.07, 0.24    # Å, of the dotted hydrogen bonds
 CLICK_RADIUS = 4            # px: a press that moves less is a click
 
 
@@ -335,8 +336,37 @@ class Canvas(QWidget):
                  for i in range(len(atoms)) if i not in hidden]
         if self.molecule.displacing:
             prims += self._displacement_primitives(screen)
-        bonds = [(i, j) for i, j in self.molecule.bonds() if i not in hidden and j not in hidden]
-        return prims + self._stick_primitives(positions, bonds, faded)
+        weak = [p for p in self.molecule.weak_bonds() if not hidden & set(p)]
+        bonds = [p for p in self.molecule.bonds() if not hidden & set(p) and p not in weak]
+        return (prims + self._stick_primitives(positions, bonds, faded)
+                + self._dotted_primitives(positions, weak, faded))
+
+    def _dotted_primitives(self, positions, pairs, faded):
+        """Hydrogen bonds and ion contacts: a row of dots between the two balls."""
+        prims = []
+        for i, j in pairs:
+            vector = positions[j] - positions[i]
+            length = np.linalg.norm(vector)
+            a, b = (ball_radius(self.molecule.atoms[k].element) for k in (i, j))
+            gap = length - a - b
+            if gap <= 0:
+                continue
+            n = max(1, round(gap / DOT_SPACING))
+            along = a + gap * (np.arange(n) + 0.5) / n
+            screen, depth = self.project(positions[i] + along[:, None] * vector / length)
+            color = QColor(self.theme.muted)
+            if faded[i] or faded[j]:
+                color.setAlphaF(0.5)
+            prims.append((depth.mean(), STICKS,
+                          lambda p, s=screen, c=color: self._draw_dots(p, s, c)))
+        return prims
+
+    def _draw_dots(self, painter, centres, color):
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        r = DOT_RADIUS * self.zoom
+        for c in centres:
+            painter.drawEllipse(point(c), r, r)
 
     def visible_sticks(self, positions, bonds):
         """The sticks that show between their two balls: (indices into ``bonds``,

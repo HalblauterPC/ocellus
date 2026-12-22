@@ -81,6 +81,24 @@ def test_sticks_end_on_the_ball_surfaces(window):
     assert len(sticks(0.3, np.eye(3))[0]) == 0                      # hidden by the balls
 
 
+def test_hydrogen_bonds_are_dotted(window):
+    """Dots in the theme's colour between H and the other O, no stick there."""
+    window.load_preset('Water dimer (Cs)')
+    gui = pytest.importorskip('PySide6.QtGui')
+    canvas, molecule = window.canvas, window.molecule
+    canvas.view_rotation = pg.rotation([1, 0, 0], np.pi / 2)        # O-O in the screen plane
+    canvas.fit()
+    drawn = []
+    canvas._draw_dots = lambda painter, centres, color: drawn.append((centres, color))
+    canvas.grab()
+    (h, o), = molecule.weak_bonds()
+    (centres, color), = drawn
+    ends, _ = canvas.project(molecule.positions[[h, o]])
+    along = (centres - ends[0]) @ (ends[1] - ends[0]) / np.sum((ends[1] - ends[0]) ** 2)
+    assert len(centres) >= 3 and (0 < along).all() and (along < 1).all()
+    assert color.name() == gui.QColor(window.theme.muted).name()
+
+
 def test_qt_reads_the_polygons_as_given():
     from ocellus.shapes import qt_polygons
     points = np.random.default_rng(0).normal(0, 1e3, (4, 5, 2))
