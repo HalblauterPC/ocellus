@@ -122,7 +122,8 @@ class Molecule:
                                          self.frame_index)
             else:
                 self._analysis = analyze(self.atoms, self.tol, self.chosen_group,
-                                         self.frame_index, self.locked_group)
+                                         self.frame_index, self.locked_group,
+                                         self._image_perms() if self.locked_group else None)
         return self._analysis
 
     def reference_analysis(self):
@@ -188,6 +189,24 @@ class Molecule:
         expanded = sym.expand([(a, a.position) for a in self.unique_atoms], ops)
         self.atoms = [atom.moved_to(q) for atom, q, _, _ in expanded]
         self.image_of = [(k, g) for _, _, k, g in expanded]
+
+    def _image_perms(self):
+        """Returns perms[h, i] = image of atom i under operation h of the locked group:
+        atom i is image g of its unique atom, so it goes where image h g is."""
+        ops = pg.standard_operations(self.locked_group)
+        table = pg.multiplication_table(self.locked_group)
+        unique, made_by = np.array(self.image_of, int).reshape(-1, 2).T
+        positions = self.positions
+        perms = np.empty((len(ops), len(unique)), int)
+        for k in range(len(self.unique_atoms)):
+            members = np.where(unique == k)[0]
+            images = ops @ positions[members[0]]        # under every operation
+            apart = np.linalg.norm(images[:, None] - positions[members], axis=2)
+            atom = members[apart.argmin(1)]
+            # the first image is made by an operation of its own, usually the identity
+            inverse = int(np.where(table[:, made_by[members[0]]] == 0)[0][0])
+            perms[:, members] = atom[table[table[:, made_by[members]], inverse]]
+        return perms
 
     def _marks(self):
         """Returns what refers to atoms by index: (constraints, groups, fixed, image_of)."""
@@ -743,8 +762,10 @@ class Molecule:
             return 0.0
         held = {result.orbit[i] for i in self.fixed if i < len(self.atoms)}
         free = sorted(set(result.orbit) - held)
-        basis = internals.symmetric_basis(result.description_group, result.operations,
-                                          result.perms, result.orbit, free)
+        basis = internals.symmetric_basis(result.operations, result.perms, result.orbit, free)
+        if self.locked_group and not self.displacing:       # exactly symmetric
+            targets, contacts = internals.one_per_orbit(targets, contacts, result.perms,
+                                                        result.orbit)
         # whole molecules turn to form hydrogen bonds, and in a cluster their targets
         # contradict each other: short steps, and none for little gain
         limits = {'gain': 0.01, 'longest': 0.2} if h_bonds else {}
@@ -831,7 +852,7 @@ class Molecule:
         lock = self.irrep_lock if self.displacing else bool(self.locked_group)
         if lock and result.perms is not None:
             group = result.description_group
-            basis = internals.symmetric_basis(group, result.operations, result.perms,
+            basis = internals.symmetric_basis(result.operations, result.perms,
                                               result.orbit,
                                               sorted({result.orbit[i] for i in movers}))
         else:

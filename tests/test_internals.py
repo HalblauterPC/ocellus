@@ -5,10 +5,21 @@ differences, and the symmetry itself (equivalent atoms must stay equivalent)."""
 import numpy as np
 import pytest
 
-from ocellus import presets
+from ocellus import chemistry, presets
+from ocellus import displacement as disp
+from ocellus import pointgroups as pg
 from ocellus.analysis import analyze
 from ocellus.elements import Atom
-from ocellus.internals import Contacts, Internal, Straight, Target, solve, symmetric_basis
+from ocellus.internals import (
+    Contacts,
+    Internal,
+    Residuals,
+    Straight,
+    Target,
+    one_per_orbit,
+    solve,
+    symmetric_basis,
+)
 from ocellus.molecule import Molecule
 
 
@@ -55,8 +66,8 @@ def test_gradients_against_finite_differences(atoms):
 
 def basis_for(atoms, free_atom, tol=1e-4):
     result = analyze(atoms, tol)
-    return result, symmetric_basis(result.description_group, result.operations, result.perms,
-                                   result.orbit, [result.orbit[free_atom]])
+    return result, symmetric_basis(result.operations, result.perms, result.orbit,
+                                   [result.orbit[free_atom]])
 
 
 def positions(atoms):
@@ -300,21 +311,21 @@ def test_contact_gradients_by_finite_differences():
     h = 1e-6
     numeric = np.array([(contacts.errors(x + step) - contacts.errors(x - step)) / (2 * h)
                         for step in h * np.eye(15).reshape(15, 5, 3)]).T
-    assert np.allclose(contacts.rows(x), numeric, atol=1e-7)
+    assert np.allclose(contacts.rows(x, np.eye(15)), numeric, atol=1e-7)
 
 
 def test_straight_target_gradient_and_goal():
     """The gradient against central differences; zero error on a line."""
     x = np.random.default_rng(4).normal(size=(4, 3))
-    target = Straight((0, 2, 3), 0.3)
+    target = Residuals([Straight((0, 2, 3), 0.3)])
     numeric = np.zeros((3, 12))
     for k in range(12):
         step = np.zeros(12)
         step[k] = 1e-6
-        numeric[:, k] = (target.error(x + step.reshape(4, 3))
-                         - target.error(x - step.reshape(4, 3))) / 2e-6
-    assert np.allclose(target.row(x), numeric, atol=1e-7)
-    assert np.allclose(target.error(np.outer([0, 5, 1, 3], [1, 2, 2])), 0)
+        numeric[:, k] = (target.errors(x + step.reshape(4, 3))
+                         - target.errors(x - step.reshape(4, 3))) / 2e-6
+    assert np.allclose(target.rows(x, np.eye(12)), numeric, atol=1e-7)
+    assert np.allclose(target.errors(np.outer([0, 5, 1, 3], [1, 2, 2])), 0)
 
 
 def test_a_set_value_moves_the_whole_group():
@@ -335,3 +346,53 @@ def test_a_set_value_moves_the_whole_group():
     others = [i for i in range(8) if i not in group]
     assert np.allclose(x[others], before[others])
     assert 'ungroup' in m.set_measurement(group[:2], 1.2)
+
+
+def sketch(group, seed):
+    """A locked molecule: C and H in general positions and C on the first symmetry element."""
+    rng = np.random.default_rng(seed)
+    m = Molecule()
+    m.set_atoms([], locked_group=group)
+    m.add_atom(Atom('C', position=m.snap_to_element(rng.normal(size=3) * 1.5)))
+    for element in 'CH':
+        m.add_atom(Atom(element, position=rng.normal(size=3) + [1.0, 1.5, 2.0]))
+    return m
+
+
+@pytest.mark.parametrize('group', ['C1', 'Cs', 'C3', 'D2h', 'D3d', 'S4', 'Td', 'Oh', 'Ih'])
+def test_one_target_per_orbit_is_the_same_problem(group):
+    """The error and its gradient along symmetric displacements, summed over all atoms."""
+    m = sketch(group, 5)
+    result, x = m.analysis(), m.positions
+    targets, contacts, _ = chemistry.relax_targets([a.element for a in m.atoms], x)
+    basis = symmetric_basis(result.operations, result.perms, result.orbit,
+                            range(result.orbit.max() + 1))
+    few, few_contacts = one_per_orbit(targets, contacts, result.perms, result.orbit)
+    if len(result.operations) > 1:
+        assert len(few) < len(targets)
+    totals = []
+    for ts, cs in ((targets, contacts), (few, few_contacts)):
+        parts = (Residuals(ts), cs)
+        r = np.concatenate([p.errors(x) for p in parts])
+        j = np.vstack([p.rows(x, basis) for p in parts])
+        totals.append((r @ r, j.T @ r, j.T @ j))
+    for full, reduced in zip(*totals):
+        assert np.allclose(full, reduced, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize('group', ['C1', 'Cs', 'C3', 'D2h', 'D3d', 'S4', 'Td', 'Oh', 'Ih'])
+def test_locked_permutations_and_basis(group):
+    """The permutations from the multiplication table against those from the positions;
+    the symmetric displacements against the projector onto the first irrep."""
+    m = sketch(group, 6)
+    result, x = m.analysis(), m.positions
+    for h, g in enumerate(pg.standard_operations(group)):
+        assert np.allclose(x @ g.T, x[result.perms[h]], atol=1e-6)
+    everything = range(len(m.atoms))
+    ours = symmetric_basis(result.operations, result.perms, result.orbit,
+                           range(result.orbit.max() + 1))
+    if len(m.atoms) <= 150:
+        projector = disp.basis(group, result.operations, result.perms, everything,
+                               disp.totally_symmetric(group))
+        assert np.allclose(ours @ ours.T, projector @ projector.T, atol=1e-8)
+    assert np.allclose(ours.T @ ours, np.eye(ours.shape[1]), atol=1e-10)

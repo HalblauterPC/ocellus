@@ -41,11 +41,13 @@ class Analysis:
     message: str = ''
 
 
-def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None):
+def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None,
+            perms=None):
     """Analyses ``atoms`` (a list of Atom).
 
     locked_group: the positions are already exact and in this group's standard
     frame, centred at the origin (the molecule's locked mode).
+    perms: the atom permutation of each of its operations, if known.
     """
     result = Analysis()
     if not atoms:
@@ -77,7 +79,8 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None)
         operations = _choose_group_and_frame(result, centred, description_labels, tol,
                                              chosen_group, frame_index, same)
     result.operations = operations
-    perms = sym.permutations(centred, description_labels, operations, 2.5 * tol)
+    if perms is None:
+        perms = sym.permutations(centred, description_labels, operations, 2.5 * tol)
     if perms is None:
         result.valid = False
         result.message = 'geometry does not match the group within the tolerance'

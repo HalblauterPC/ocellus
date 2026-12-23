@@ -421,6 +421,11 @@ def _group_structure(name):
     return table, inverse, class_of, representatives
 
 
+def multiplication_table(name):
+    """Returns table[a, b]: index of a·b among the standard operations."""
+    return _group_structure(name)[0]
+
+
 def conjugacy_classes(name):
     """Returns the indices of the standard operations in each class;
     the identity's class first."""
