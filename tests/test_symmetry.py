@@ -242,3 +242,18 @@ def test_setting_a_free_parameter_moves_the_orbit():
     assert len(m.atoms) == 4 and m.analysis().description_group == 'C3v'
     with pytest.raises(ValueError):
         m.set_free_parameter(h, 'y', 0.5)
+
+
+@pytest.mark.parametrize('group', ['Oh', 'Ih'])
+def test_electronic_group_of_a_locked_maximal_group(group):
+    """Locked, the group is known without a search; unlocked, the search finds the same."""
+    general = [Atom('C', position=[0.7, 1.4, 3.1]), Atom('H', position=[1.1, 2.3, 4.2])]
+    order = len(pg.standard_operations(group))
+    molecule = Molecule()
+    molecule.set_atoms(general, locked_group=group)
+    assert len(molecule.atoms) == 2 * order
+    assert molecule.analysis().electronic_group == group
+    assert run(molecule.atoms)[1].electronic_group == group
+    # a lone atom in the centre has every operation
+    molecule.set_atoms([Atom('Fe', position=[0, 0, 0])], locked_group=group)
+    assert molecule.analysis().electronic_group == 'Kh'

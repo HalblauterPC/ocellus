@@ -20,6 +20,7 @@ from . import pointgroups as pg
 # images that nearly coincide are an error in the input.
 MERGE_TOL = 1e-3    # Å: an atom this close to a symmetry element lies on it
 NEAR_MISS = 0.5     # Å: two distinct nuclei this close are an input error
+BATCH_ENTRIES = 2 ** 20     # atom pairs times operations compared at once (8 MB)
 
 
 def label_ids(labels):
@@ -40,19 +41,28 @@ class AtomMatcher:
         counts = np.bincount(ids)
         self.probe = np.where(ids == np.argmin(counts))[0][:4]
 
-    def nearest(self, rows, matrix):
-        """Returns, for the given atoms, the index of the nearest equal atom after ``matrix``,
-        and the distance."""
-        moved = self.positions[rows] @ matrix.T
-        dist = np.linalg.norm(moved[:, None] - self.positions[None], axis=2)
-        dist = np.where(self.same_label[rows], dist, np.inf)
-        nearest = dist.argmin(1)
-        return nearest, dist[np.arange(len(nearest)), nearest]
+    def nearest(self, rows, matrices):
+        """Returns, per matrix and given atom, the index of the nearest equal atom after the
+        (orthogonal) matrix, and the distance."""
+        start = self.positions[rows]
+        different = ~self.same_label[rows]
+        half_square = 0.5 * np.sum(self.positions ** 2, axis=1)
+        index = np.empty((len(matrices), len(start)), int)
+        step = max(1, BATCH_ENTRIES // max(different.size, 1))
+        for k in range(0, len(matrices), step):
+            moved = start @ np.swapaxes(matrices[k:k + step], 1, 2)
+            # |x - y|² = |x|² + |y|² - 2 x·y: the nearest y has the largest x·y - |y|²/2
+            closeness = moved @ self.positions.T - half_square
+            closeness[:, different] = -np.inf
+            index[k:k + step] = closeness.argmax(2)
+        moved = start @ np.swapaxes(matrices, 1, 2)
+        return index, np.linalg.norm(moved - self.positions[index], axis=2)
 
-    def permutation(self, matrix, tol=None):
-        """Returns perm[i] = image of atom i, or None if ``matrix`` is no symmetry."""
-        nearest, dist = self.nearest(slice(None), matrix)
-        return nearest if dist.max() <= (self.tol if tol is None else tol) else None
+    def permutations(self, matrices):
+        """Returns perms[g, i] = image of atom i under matrix g,
+        or None if any matrix is no symmetry."""
+        nearest, dist = self.nearest(slice(None), np.asarray(matrices))
+        return nearest if dist.max() <= self.tol else None
 
     def probe_distances(self, matrices):
         """Returns, per matrix, how far it takes the worst probe atom from an equal one."""
@@ -65,9 +75,9 @@ class AtomMatcher:
         return worst
 
     def is_symmetry(self, matrix):
-        if self.nearest(self.probe, matrix)[1].max() > self.tol:
+        if self.nearest(self.probe, matrix[None])[1].max() > self.tol:
             return False
-        return self.permutation(matrix) is not None
+        return self.permutations(matrix[None]) is not None
 
 
 def is_linear(positions, tol):
@@ -121,17 +131,19 @@ def detect_operations(positions, labels, tol=0.1):
     candidates = _candidate_operations(positions, matcher.same_label, tol)
     # aligned on two noisy atoms only, a symmetry can miss the others by a few tol
     candidates = candidates[matcher.probe_distances(candidates) <= 6 * tol]
+    proper = np.linalg.det(candidates) > 0
+    nearest, _ = matcher.nearest(slice(None), candidates)
+    for _ in range(3):                  # refine the matrices on all atoms
+        # the images fix the refined matrix: many candidates are the same operation
+        nearest, proper = _distinct(nearest, proper)
+        candidates = _procrustes(positions, positions[nearest], proper)
+        nearest, distance = matcher.nearest(slice(None), candidates)
     found = {}          # signed permutation -> how far it misses
-    for g in candidates:
-        proper = np.linalg.det(g) > 0
-        for _ in range(3):              # refine the matrix on all atoms
-            nearest, _ = matcher.nearest(slice(None), g)
-            g = _procrustes(positions, positions[nearest], proper)
-        nearest, distance = matcher.nearest(slice(None), g)
-        if distance.max() <= tol and len(np.unique(nearest)) == len(nearest):
-            element = _signed_permutation(nearest, proper)
-            if _element_order(element) <= (1 if proper else 2) * pg.MAX_AXIS_ORDER:
-                found[element.tobytes()] = (distance.max(), element)
+    for perm, sign, miss in zip(nearest, proper, distance.max(1)):
+        if miss <= tol and len(np.unique(perm)) == len(perm):
+            element = _signed_permutation(perm, sign)
+            if _element_order(element) <= (1 if sign else 2) * pg.MAX_AXIS_ORDER:
+                found[element.tobytes()] = (miss, element)
     elements = [e for _, e in sorted(found.values(), key=lambda f: f[0])]
     group = exact_group(positions, elements, 1.5 * tol)
     if group is None:   # some operations don't fit together: add them one by one
@@ -143,6 +155,13 @@ def detect_operations(positions, labels, tol=0.1):
                 closed = {c.tobytes() for c in _close_elements(kept)}
         group = exact_group(positions, kept, 1.5 * tol)
     return group
+
+
+def _distinct(nearest, proper):
+    """Returns the distinct rows of (image indices, proper), in order of first appearance."""
+    _, first = np.unique(np.column_stack([nearest, proper]), axis=0, return_index=True)
+    first.sort()
+    return nearest[first], proper[first]
 
 
 def _signed_permutation(perm, proper):
@@ -182,11 +201,11 @@ def _close_elements(elements, limit=240):
 
 
 def _procrustes(x, y, proper):
-    """Returns the orthogonal matrix R (det +1 if ``proper``, else -1)
-    that maps the rows of x closest onto those of y (least squares)."""
-    u, _, vt = np.linalg.svd(y.T @ x)
-    if (np.linalg.det(u @ vt) > 0) != proper:
-        u[:, -1] *= -1                  # the smallest singular value's direction
+    """Returns, per operation, the orthogonal matrix R (det +1 where ``proper``, else -1)
+    that maps the rows of x closest onto those of y[operation] (least squares)."""
+    u, _, vt = np.linalg.svd(np.swapaxes(y, 1, 2) @ x)
+    wrong = (np.linalg.det(u @ vt) > 0) != proper
+    u[wrong, :, -1] *= -1               # the smallest singular value's direction
     return u @ vt
 
 
@@ -206,7 +225,7 @@ def exact_group(positions, elements, tol, sweeps=4):
     perms, proper = closed[:, :n], closed[:, n] == n
     x = positions
     for _ in range(sweeps):
-        ops = np.array([_procrustes(x, x[p], sign) for p, sign in zip(perms, proper)])
+        ops = _procrustes(x, x[perms], proper)
         x = symmetrize(positions, perms, ops)
     for g, p in zip(ops, perms):
         if np.linalg.norm(positions @ g.T - positions[p], axis=1).max() > tol:
@@ -226,8 +245,8 @@ def detect_group(positions, labels, tol):
         ops = detect_operations(positions, labels, tol)
         return pg.name_group(ops), ops
     frame = linear_frames(positions)[0]
-    centrosymmetric = (len(positions) > 0 and AtomMatcher(positions, labels, 0.05)
-                       .permutation(pg.INVERSION, 0.2) is not None)
+    centrosymmetric = (len(positions) > 0 and AtomMatcher(positions, labels, 0.2)
+                       .permutations(pg.INVERSION[None]) is not None)
     subgroup = 'D2h' if centrosymmetric else 'C2v'
     ops = frame.T @ pg.standard_operations(subgroup) @ frame
     if len(positions) < 2:
@@ -269,9 +288,7 @@ def fit_group(positions, labels, name, tol):
 
 def permutations(positions, labels, operations, tol):
     """Returns one atom permutation per operation, or None if any is no symmetry."""
-    matcher = AtomMatcher(positions, labels, tol)
-    perms = [matcher.permutation(g) for g in operations]
-    return None if any(p is None for p in perms) else np.array(perms)
+    return AtomMatcher(positions, labels, tol).permutations(operations)
 
 
 def orbits(perms):
