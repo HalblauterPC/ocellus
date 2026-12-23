@@ -23,6 +23,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPainter, QPainter
 from PySide6.QtWidgets import QApplication, QToolBar, QToolButton
 
 from ocellus.app import MainWindow
+from ocellus.theme import DARK, LIGHT
 
 HERE = Path(__file__).resolve().parent
 SIZE = (1200, 720)          # window
@@ -57,9 +58,12 @@ class Film:
             width = p.fontMetrics().horizontalAdvance(self.caption) + 40
             box = QRectF(24, image.height() - 70, width, 46)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(30, 30, 30, 215))
+            theme = self.window.theme          # inverted, to stand out in both themes
+            fill = QColor(theme.ink)
+            fill.setAlpha(225)
+            p.setBrush(fill)
             p.drawRoundedRect(box, 10, 10)
-            p.setPen(QColor('white'))
+            p.setPen(QColor(theme.card))
             p.drawText(box, Qt.AlignCenter, self.caption)
         arrow = QPainterPath()
         x, y = self.cursor.x(), self.cursor.y()
@@ -179,11 +183,20 @@ class Film:
         out = HERE / name
         subprocess.run(
             ['ffmpeg', '-v', 'error', '-y', '-framerate', str(FPS), '-i', str(folder / '%04d.png'),
-             '-vf', 'split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];'
+             # stats_mode=full: diff leaves out the colours of what never moves (the Fe atom)
+             '-vf', 'split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];'
                     '[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle',
              '-loop', '0', str(out)], check=True)
         shutil.rmtree(folder)
         print(f'{out}: {len(self.frames)} frames, {out.stat().st_size / 1e6:.1f} MB')
+
+
+def open_window(theme):
+    window = MainWindow()
+    window.apply_theme(theme)
+    window.resize(*SIZE)
+    window.show()
+    return window
 
 
 def toolbar_widget(window, action):
@@ -192,9 +205,7 @@ def toolbar_widget(window, action):
 
 def ferrocene(app):
     """An empty molecule, D5d, then Fe, one C and one H: 21 atoms; Relax."""
-    window = MainWindow()
-    window.resize(*SIZE)
-    window.show()
+    window = open_window(LIGHT)
     film = Film(app, window)
     canvas, molecule = window.canvas, window.molecule
     window.new_molecule()
@@ -244,10 +255,8 @@ def ferrocene(app):
 
 def stretch(app):
     """Ferrocene, Displace with the lock, A2u for the H orbit: the asymmetric C-H stretch
-    (one ring's hydrogens move out, the other's in)."""
-    window = MainWindow()
-    window.resize(*SIZE)
-    window.show()
+    (one ring's hydrogens move out, the other's in).  In dark mode."""
+    window = open_window(DARK)
     film = Film(app, window)
     canvas, molecule = window.canvas, window.molecule
     window.new_molecule()
