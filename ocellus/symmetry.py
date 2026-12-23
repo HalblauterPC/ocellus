@@ -20,6 +20,8 @@ from . import pointgroups as pg
 # images that nearly coincide are an error in the input.
 MERGE_TOL = 1e-3    # Å: an atom this close to a symmetry element lies on it
 NEAR_MISS = 0.5     # Å: two distinct nuclei this close are an input error
+LOOSE = 6           # times the tolerance: an operation aligned on two noisy atoms only
+                    # can miss the others by a few tolerances
 BATCH_ENTRIES = 2 ** 20     # atom pairs times operations compared at once (8 MB)
 
 
@@ -42,22 +44,39 @@ class AtomMatcher:
         counts = np.bincount(ids)
         self.probe = np.where(ids == np.argmin(counts))[0][:4]
         self.spread = np.unique(np.linspace(0, len(ids) - 1, 32).astype(int))
+        self._find_shells(ids)
+
+    def _find_shells(self, ids):
+        """Finds per atom its shell: the equal atoms about as far from the centre.
+        An operation keeps that distance, so an equal atom within LOOSE tol of an image
+        is in the shell."""
+        radius = np.linalg.norm(self.positions, axis=1)
+        reach = LOOSE * self.tol + 1e-9
+        gap = 2 * reach + radius.max(initial=0) + 1        # keeps the labels apart
+        key = ids * gap + radius
+        order = np.argsort(key)
+        start = np.searchsorted(key[order], key - reach)
+        size = np.searchsorted(key[order], key + reach, side='right') - start
+        place = np.arange(size.max(initial=0))
+        inside = place < size[:, None]
+        self.shell = order[np.where(inside, start[:, None] + place, start[:, None])]
+        self.outside = ~inside
 
     def nearest(self, rows, matrices):
         """Returns, per matrix and given atom, the index of the nearest equal atom after the
-        (orthogonal) matrix, and the distance."""
-        start = self.positions[rows]
-        different = ~self.same_label[rows]
-        half_square = 0.5 * np.sum(self.positions ** 2, axis=1)
-        index = np.empty((len(matrices), len(start)), int)
-        step = max(1, BATCH_ENTRIES // max(different.size, 1))
-        for k in range(0, len(matrices), step):
-            moved = start @ np.swapaxes(matrices[k:k + step], 1, 2)
-            # |x - y|² = |x|² + |y|² - 2 x·y: the nearest y has the largest x·y - |y|²/2
-            closeness = moved @ self.positions.T - half_square
-            closeness[:, different] = -np.inf
-            index[k:k + step] = closeness.argmax(2)
+        (orthogonal) matrix, and the distance.  Beyond LOOSE tol the nearest one
+        may be another than that."""
+        start, shell = self.positions[rows], self.shell[rows]
+        around = self.positions[shell]                      # (atom, place, xyz)
+        half_square = 0.5 * np.sum(around ** 2, axis=2)
+        half_square[self.outside[rows]] = np.inf
         moved = start @ np.swapaxes(matrices, 1, 2)
+        index = np.empty((len(matrices), len(start)), int)
+        step = max(1, BATCH_ENTRIES // max(shell.size, 1))
+        for k in range(0, len(matrices), step):
+            # |x - y|² = |x|² + |y|² - 2 x·y: the nearest y has the largest x·y - |y|²/2
+            closeness = around @ moved[k:k + step].transpose(1, 2, 0) - half_square[..., None]
+            index[k:k + step] = np.take_along_axis(shell, closeness.argmax(1), axis=1).T
         return index, np.linalg.norm(moved - self.positions[index], axis=2)
 
     def permutations(self, matrices):
@@ -137,16 +156,19 @@ def detect_operations(positions, labels, tol=0.1, known=None):
     if known is not None:
         apart = np.abs(candidates[:, None] - known).max((2, 3)).min(1)
         candidates = candidates[apart > 1e-6]
-    # aligned on two noisy atoms only, a symmetry can miss the others by a few tol
     for rows in (matcher.probe, matcher.spread):
-        candidates = candidates[matcher.worst_distances(rows, candidates) <= 6 * tol]
-    elements = _matching_elements(matcher, candidates)
-    if known is not None:
-        if not elements:
+        candidates = candidates[matcher.worst_distances(rows, candidates) <= LOOSE * tol]
+    if known is None:
+        elements = _matching_elements(matcher, candidates)
+    else:
+        if not len(candidates):
             return known
         perms, _ = matcher.nearest(slice(None), known)
-        elements = [_signed_permutation(p, d > 0)
-                    for p, d in zip(perms, np.linalg.det(known))] + elements
+        have = [_signed_permutation(p, d > 0) for p, d in zip(perms, np.linalg.det(known))]
+        more = _matching_elements(matcher, candidates, have)
+        if not more:
+            return known
+        elements = have + more
     group = exact_group(positions, elements, 1.5 * tol)
     if group is None:   # some operations don't fit together: add them one by one
         kept, closed = [], set()
@@ -159,24 +181,31 @@ def detect_operations(positions, labels, tol=0.1, known=None):
     return group
 
 
-def _matching_elements(matcher, candidates):
+def _matching_elements(matcher, candidates, have=()):
     """Returns the signed permutations of the candidate operations that, refined on all atoms,
-    are symmetries; the best first."""
+    are symmetries; the best first.  Those in ``have`` are left out."""
     if not len(candidates):
         return []
     positions, tol = matcher.positions, matcher.tol
     proper = np.linalg.det(candidates) > 0
     nearest, _ = matcher.nearest(slice(None), candidates)
+    have = {e.tobytes() for e in have}
     for _ in range(3):                  # refine the matrices on all atoms
         # the images fix the refined matrix: many candidates are the same operation
         nearest, proper = _distinct(nearest, proper)
+        new = [_signed_permutation(p, sign).tobytes() not in have
+               for p, sign in zip(nearest, proper)]
+        nearest, proper = nearest[new], proper[new]
+        if not len(nearest):
+            return []
         candidates = _procrustes(positions, positions[nearest], proper)
         nearest, distance = matcher.nearest(slice(None), candidates)
     found = {}          # signed permutation -> how far it misses
     for perm, sign, miss in zip(nearest, proper, distance.max(1)):
         if miss <= tol and len(np.unique(perm)) == len(perm):
             element = _signed_permutation(perm, sign)
-            if _element_order(element) <= (1 if sign else 2) * pg.MAX_AXIS_ORDER:
+            if (element.tobytes() not in have
+                    and _element_order(element) <= (1 if sign else 2) * pg.MAX_AXIS_ORDER):
                 found[element.tobytes()] = (miss, element)
     return [e for _, e in sorted(found.values(), key=lambda f: f[0])]
 

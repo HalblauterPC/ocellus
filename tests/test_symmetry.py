@@ -271,3 +271,26 @@ def test_electronic_group_higher_than_the_locked_one(make, highest, locked):
     molecule.lock(True)
     assert molecule.locked_group == locked
     assert molecule.analysis().electronic_group == highest
+
+
+def test_nearest_atoms_against_plain_loops():
+    """Any rotation of atoms with crowded and empty distances from the centre: where an
+    equal atom is within six tolerances of the image, the search finds the nearest."""
+    rng = np.random.default_rng(12)
+    x = np.vstack([rng.normal(size=(60, 3)), 9 * pg.unit(rng.normal(size=3))[None]])
+    labels = list(rng.choice(['C', 'H'], 60)) + ['O']
+    matcher = sym.AtomMatcher(x, labels, 0.1)
+    matrices = np.array([np.linalg.qr(rng.normal(size=(3, 3)))[0] for _ in range(20)]
+                        + [np.eye(3)])
+    index, distance = matcher.nearest(slice(None), matrices)
+    found = 0
+    for g, near, apart in zip(matrices, index, distance):
+        for i in range(len(x)):
+            d, j = min((np.linalg.norm(g @ x[i] - x[j]), j) for j in range(len(x))
+                       if labels[j] == labels[i])
+            assert labels[near[i]] == labels[i]
+            assert apart[i] == pytest.approx(np.linalg.norm(g @ x[i] - x[near[i]]))
+            if d < 0.6:
+                assert near[i] == j
+                found += 1
+    assert found > 200
