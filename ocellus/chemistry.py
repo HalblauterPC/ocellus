@@ -66,31 +66,56 @@ def is_ion_like(element):
     return is_metal(element) or (element not in ('H', 'He') and valence_electrons(element) <= 2)
 
 
-def _ratios(elements, positions):
-    """Returns distances and distances divided by the sum of the covalent radii, (n, n)."""
-    x = np.asarray(positions, float).reshape(-1, 3)
-    radius = np.array([covalent_radius(e) for e in elements])
-    dist = np.linalg.norm(x[:, None] - x[None], axis=2)
-    return dist, dist / (radius[:, None] + radius[None])
+def _radii(elements):
+    return np.array([covalent_radius(e) for e in elements])
 
 
-def bonds(elements, positions, join_lone=False):
+def near_pairs(elements, positions, perms=None):
+    """Returns {(i, j): ratio}, i < j, sorted: the pairs closer than BOND_RATIO times
+    the sum of their covalent radii, and that ratio.
+
+    perms: the atom permutation of each operation of a group the positions have exactly.
+    Then only one atom per orbit is compared with the others; the operations give the rest."""
+    n = len(elements)
+    if n < 2:
+        return {}
+    x = np.asarray(positions, float)
+    radius = _radii(elements)
+    first = np.arange(n) if perms is None else np.unique(perms.min(0))
+    square = np.sum(x ** 2, axis=1)
+    limit = BOND_RATIO * (radius[first, None] + radius)
+    # |x - y|² = |x|² + |y|² - 2 x·y, a little generous: the distance decides
+    close = square[first, None] + square - 2 * x[first] @ x.T < limit ** 2 + 1e-6
+    close[np.arange(len(first)), first] = False
+    row, j = np.where(close)
+    i = first[row]
+    ratio = np.linalg.norm(x[i] - x[j], axis=1) / (radius[i] + radius[j])
+    keep = ratio < BOND_RATIO
+    i, j, ratio = i[keep], j[keep], ratio[keep]
+    if perms is not None:
+        i, j, ratio = perms[:, i].ravel(), perms[:, j].ravel(), np.tile(ratio, len(perms))
+    code, where = np.unique(np.minimum(i, j) * n + np.maximum(i, j), return_index=True)
+    return dict(zip(zip((code // n).tolist(), (code % n).tolist()), ratio[where].tolist()))
+
+
+def bonds(elements, positions, join_lone=False, close=None):
     """Returns the bonded pairs (i, j), i < j, up to BOND_RATIO times the radii:
     the shortest first, while both atoms have room (``capacity``;
     pairs of two one-bond atoms last), then those that use an open site.
     Pairs tied within TIE go in together, so equivalent bonds are never split.
     A proton midway between two atoms is bonded to both.
     With ``join_lone`` an atom still without a bond is joined to the nearest atom
-    with room left, however far."""
+    with room left, however far.
+    close: the ``near_pairs``, if known."""
     n = len(elements)
-    _, ratio = _ratios(elements, positions)
+    positions = np.asarray(positions, float).reshape(-1, 3)
+    ratio = near_pairs(elements, positions) if close is None else close
     room = [capacity(e) for e in elements]
     spare = [int(has_open_site(e)) for e in elements]
     neighbours = [set() for _ in range(n)]
     # two atoms with room for one bond each make a closed diatomic (H2, HF):
     # such pairs come after every pair with an atom that takes several bonds
-    near = sorted(((max(room[i], room[j]) == 1, ratio[i, j]), i, j)
-                  for i, j in np.argwhere(np.triu(ratio < BOND_RATIO, 1)).tolist())
+    near = sorted(((max(room[i], room[j]) == 1, d), i, j) for (i, j), d in ratio.items())
 
     def fits(i, j):
         return room[i] > 0 and room[j] > 0
@@ -118,21 +143,36 @@ def bonds(elements, positions, join_lone=False):
             for i, j in [p for p in tied if p[1] not in neighbours[p[0]] and allowed(*p)
                          and not (ratio[p] > SNUG and neighbours[p[0]] & neighbours[p[1]])]:
                 join(i, j)
+    around = _around(ratio, n)
     for h in range(n):
         if elements[h] == 'H' and len(neighbours[h]) == 1:
             i, = neighbours[h]
-            for j in np.where(ratio[h] < min(SHARED * ratio[h, i], BOND_RATIO))[0].tolist():
-                if j not in (h, i) and has_lone_pair(elements[i]) and has_lone_pair(elements[j]):
+            if not has_lone_pair(elements[i]):
+                continue
+            for j, d in around[h].items():
+                if j != i and d < SHARED * around[h][i] and has_lone_pair(elements[j]):
                     join(h, j)
     if join_lone:
+        radius = _radii(elements)
         for i in range(n):
             if neighbours[i] or room[i] <= 0:
                 continue
-            partner = next((j for j in np.argsort(ratio[i]).tolist() if j != i and room[j] > 0),
-                           None)
+            apart = np.linalg.norm(positions - positions[i], axis=1) / (radius + radius[i])
+            nearest = np.argsort(apart).tolist()
+            partner = next((j for j in nearest if j != i and room[j] > 0), None)
             if partner is not None:
                 join(i, partner)
     return [(i, j) for i in range(n) for j in sorted(neighbours[i]) if i < j]
+
+
+def _around(ratio, n):
+    """Returns, per atom, {neighbour: ratio} from ``near_pairs``, in the order of the atoms."""
+    around = [{} for _ in range(n)]
+    for (i, j), d in ratio.items():
+        around[j][i] = d        # i < j: these come first, in order
+    for (i, j), d in ratio.items():
+        around[i][j] = d
+    return around
 
 
 def _ties(near):
@@ -151,7 +191,7 @@ def has_lone_pair(element):
     return valence is not None and 5 <= valence <= 7
 
 
-def weak_bonds(elements, positions, pairs):
+def weak_bonds(elements, positions, pairs, close=None):
     """Returns the pairs (i, j), i < j, held together by less than a covalent bond,
     given the bonds ``pairs``:
 
@@ -159,12 +199,14 @@ def weak_bonds(elements, positions, pairs):
       closer than H_BOND_RATIO times the van der Waals radii and with an angle
       at H above H_BOND_ANGLE;
       also both halves of a shared proton (in ``pairs``)
-    - a metal ion next to a lone pair, as close as a bond but beyond the valences"""
+    - a metal ion next to a lone pair, as close as a bond but beyond the valences
+
+    close: the ``near_pairs``, if known."""
     n = len(elements)
     if n < 2:
         return []
     x = np.asarray(positions, float)
-    _, ratio = _ratios(elements, x)
+    around = _around(near_pairs(elements, x) if close is None else close, n)
     neighbours = [set() for _ in range(n)]
     for i, j in pairs:
         neighbours[i].add(j)
@@ -176,7 +218,7 @@ def weak_bonds(elements, positions, pairs):
             found |= {(h, d) for d in neighbours[h]}                    # shared proton
     for m in range(n):
         if is_ion_like(elements[m]):
-            found |= {(m, a) for a in np.where(ratio[m] < BOND_RATIO)[0].tolist()
+            found |= {(m, a) for a in around[m]
                       if has_lone_pair(elements[a]) and a not in neighbours[m]
                       and not neighbours[a] & neighbours[m]}
     return sorted({(min(p), max(p)) for p in found})
@@ -188,6 +230,7 @@ def hydrogen_bonds(elements, x, neighbours, max_ratio, min_angle):
     and D-H...A above ``min_angle`` (degrees)."""
     acceptors = [a for a, e in enumerate(elements) if e in VDW_RADIUS and e != 'H'
                  and len(neighbours[a]) <= capacity(e)]
+    reaches = max_ratio * np.array([VDW_RADIUS['H'] + VDW_RADIUS[elements[a]] for a in acceptors])
     found = []
     for h, element in enumerate(elements):
         if element != 'H' or len(neighbours[h]) != 1:
@@ -195,7 +238,9 @@ def hydrogen_bonds(elements, x, neighbours, max_ratio, min_angle):
         d, = neighbours[h]
         if elements[d] not in ('N', 'O', 'F'):
             continue
-        for a in acceptors:
+        apart = np.linalg.norm(x[acceptors] - x[h], axis=1)
+        for k in np.where(apart < reaches + 1e-6)[0]:
+            a = acceptors[k]
             u, v = x[d] - x[h], x[a] - x[h]
             reach = max_ratio * (VDW_RADIUS['H'] + VDW_RADIUS[elements[a]])
             if a != d and 0 < v @ v < reach ** 2 and u @ v < (
@@ -287,7 +332,8 @@ def relax_targets(elements, positions, ghosts=()):
     and share no neighbour."""
     x = np.asarray(positions, float)
     real = [i for i in range(len(elements)) if i not in set(ghosts)]
-    sub = bonds([elements[i] for i in real], x[real], join_lone=True)
+    close = near_pairs([elements[i] for i in real], x[real])
+    sub = bonds([elements[i] for i in real], x[real], join_lone=True, close=close)
     pairs = [(real[i], real[j]) for i, j in sub]
     orders = bond_orders(elements, pairs)
     neighbours = {i: [] for i in real}
@@ -336,11 +382,11 @@ def relax_targets(elements, positions, ghosts=()):
     for b, ns in neighbours.items():
         apart[b, ns] = apart[ns, b] = False
         apart[np.ix_(ns, ns)] = False
-    weak = weak_bonds([elements[i] for i in real], x[real], sub)
+    weak = weak_bonds([elements[i] for i in real], x[real], sub, close)
     for i, j in [(real[i], real[j]) for i, j in weak] + h_bonds:
         apart[i, j] = apart[j, i] = False
     i, j = np.where(np.triu(apart, 1))
-    radius = np.array([covalent_radius(e) for e in elements])
+    radius = _radii(elements)
     contacts = Contacts(np.stack([i, j], axis=1), CONTACT * (radius[i] + radius[j]),
                         WEIGHTS['contact'])
     return targets, contacts, h_bonds

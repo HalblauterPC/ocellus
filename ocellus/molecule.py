@@ -158,8 +158,14 @@ class Molecule:
             real = [i for i, a in enumerate(self.atoms) if not a.ghost]
             elements = [self.atoms[i].element for i in real]
             x = self.positions[real] if real else np.zeros((0, 3))
-            pairs = chemistry.bonds(elements, x)
-            weak = chemistry.weak_bonds(elements, x, pairs)
+            perms = None
+            if self.locked_group and not self.displacing and real:
+                now = np.full(len(self.atoms), -1)      # the atoms' numbers without the ghosts
+                now[real] = np.arange(len(real))
+                perms = now[self._image_perms()[:, real]]
+            close = chemistry.near_pairs(elements, x, perms)
+            pairs = chemistry.bonds(elements, x, close=close)
+            weak = chemistry.weak_bonds(elements, x, pairs, close)
             self._bonds = tuple([(real[i], real[j]) for i, j in p] for p in (pairs, weak))
         return self._bonds
 

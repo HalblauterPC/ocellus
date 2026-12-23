@@ -7,7 +7,7 @@ import pytest
 
 from ocellus import chemistry, presets
 from ocellus import pointgroups as pg
-from ocellus.elements import Atom
+from ocellus.elements import Atom, covalent_radius
 from ocellus.internals import Internal, Target, solve
 from ocellus.molecule import Molecule
 
@@ -312,3 +312,31 @@ def test_a_disordered_water_cluster_keeps_its_molecules():
     assert m.bonds() == [(3 * k, 3 * k + h) for k in range(8) for h in (1, 2)]
     lengths = [Internal(p).value(m.positions) for p in m.bonds()]
     assert lengths == pytest.approx([0.97] * 16, abs=0.06) and len(m.weak_bonds()) >= 6
+
+
+@pytest.mark.parametrize('group', ['C1', 'Cs', 'C3v', 'D2h', 'S4', 'Td', 'Ih'])
+def test_near_pairs_against_plain_loops(group):
+    """All atoms, and one per orbit with the images from the group, against a double loop;
+    a ghost orbit takes no part."""
+    rng = np.random.default_rng(8)
+    m = Molecule()
+    m.set_atoms([], locked_group=group)
+    for label in ('C', 'H*', 'O', 'H'):
+        m.add_atom(Atom.from_label(label, rng.normal(size=3) + [0.6, 0.9, 1.2]))
+    m.add_atom(Atom('H', position=m.atoms[0].position + [0.3, 0.5, 0.9]))      # bonded
+    real = [a for a in m.atoms if not a.ghost]
+    e, x = [a.element for a in real], np.array([a.position for a in real])
+    expected = {}
+    for i in range(len(e)):
+        for j in range(i + 1, len(e)):
+            ratio = np.linalg.norm(x[i] - x[j]) / (covalent_radius(e[i]) + covalent_radius(e[j]))
+            if ratio < 1.3:
+                expected[i, j] = pytest.approx(ratio, abs=1e-9)
+    assert expected
+    assert chemistry.near_pairs(e, x) == expected
+    perms = np.array([[np.linalg.norm(x - g @ y, axis=1).argmin() for y in x]
+                      for g in pg.standard_operations(group)])
+    assert chemistry.near_pairs(e, x, perms) == expected
+    unlocked = Molecule()
+    unlocked.set_atoms(m.atoms)
+    assert m.bonds() == unlocked.bonds() and m.weak_bonds() == unlocked.weak_bonds()
