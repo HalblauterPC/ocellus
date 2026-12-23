@@ -350,14 +350,14 @@ def project_to_site(position, operations, snap):
     """Snaps a point near symmetry elements onto them:
     while an operation moves it by less than ``snap`` (its image is that close),
     projects it onto the nearest such element, keeping the ones it already sits on."""
-    position = np.asarray(position, float)
+    position, operations = np.asarray(position, float), np.asarray(operations)
     chosen, x = [np.eye(3)], position
     while True:
-        moves = [(np.linalg.norm(g @ x - x), k) for k, g in enumerate(operations)]
-        near = [(d, k) for d, k in moves if 1e-9 < d < snap]
-        if not near:
+        moves = np.linalg.norm(operations @ x - x, axis=1)
+        near = np.where((moves > 1e-9) & (moves < snap))[0]
+        if not len(near):
             return x
-        chosen.append(operations[min(near)[1]])
+        chosen.append(operations[near[moves[near].argmin()]])
         x = fixed_projector(pg.close_group(chosen, tol=1e-6)) @ position
 
 
@@ -369,15 +369,15 @@ def expand(unique, operations, merge=MERGE_TOL):
     so its coinciding images become one atom.
     Returns [(key, position, unique_index, operation_index)] in orbit order.
     """
+    operations = np.asarray(operations)
     out = []
     for k, (key, p) in enumerate(unique):
-        p = project_to_site(np.asarray(p, float), operations, merge)
-        images = []
-        for gi, g in enumerate(operations):
-            q = g @ p
-            if all(np.linalg.norm(q - r) > merge for r in images):
-                images.append(q)
-                out.append((key, q, k, gi))
+        p = project_to_site(p, operations, merge)
+        images = operations @ p
+        # on its site, two images either coincide or are further than ``merge`` apart
+        coincide = np.linalg.norm(images[:, None] - images, axis=2) <= merge
+        first = np.where(coincide.argmax(1) == np.arange(len(images)))[0]
+        out += [(key, images[g], k, int(g)) for g in first]
     return out
 
 
