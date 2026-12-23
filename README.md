@@ -154,7 +154,7 @@ The first two layers also work without the window, from a Python script.
 
 ## Acknowledgement
 
-This program was developed using Claude Code with Opus 5.6. The development process involved human code review and checks.
+This program was developed using Claude Code with Opus 5.5 and 5.6. The development process involved human code review and checks.
 Original graphical design and all art work was done by me.
 
 ## Licence
