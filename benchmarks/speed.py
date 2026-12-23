@@ -22,7 +22,7 @@ import time
 import numpy as np
 
 LIMIT = 5.0             # s
-GIVE_UP = 5.5           # s: stop a step here, it is over the limit
+GIVE_UP = 5.5           # s: stop Relax here, it is over the limit
 SPACING = 1.4           # Å, the least distance between two atoms of the sketch
 STEPS = ('place', 'move', 'relax')
 
@@ -82,16 +82,21 @@ class Bench:
         self.app.processEvents()
 
     def timed(self, step):
-        signal.setitimer(signal.ITIMER_REAL, GIVE_UP)
         start = time.perf_counter()
         try:
             step()
-            self.drawn()
         except TooSlowError:
             return np.inf
+        self.drawn()
+        return time.perf_counter() - start
+
+    def relax(self):
+        """Relaxes, up to GIVE_UP.  Only here: Qt crashes if a drawing is interrupted."""
+        signal.setitimer(signal.ITIMER_REAL, GIVE_UP)
+        try:
+            self.window.relax()
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
-        return time.perf_counter() - start
 
     def measure(self, count):
         """Returns the seconds of each step with ``count`` unique atoms, up to the first
@@ -100,7 +105,7 @@ class Bench:
 
         from ocellus import drags
         from ocellus.elements import Atom
-        window, canvas, molecule = self.window, self.window.canvas, self.window.molecule
+        canvas, molecule = self.window.canvas, self.window.molecule
         atoms = [Atom('CH'[k % 2], position=p)
                  for k, p in enumerate(self.sketch.positions(count))]
         molecule.set_atoms(atoms[:-1], locked_group=self.group)
@@ -122,7 +127,7 @@ class Bench:
             drag.release(x + 3, y + 2, True, Qt.NoModifier)
 
         seconds = {}
-        for name, step in zip(STEPS, (place, move, window.relax)):
+        for name, step in zip(STEPS, (place, move, self.relax)):
             if name not in self.steps:
                 continue
             seconds[name] = self.timed(step)

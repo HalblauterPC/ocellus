@@ -147,10 +147,12 @@ class Canvas(QWidget):
     # -------------------------------------------------------------- painting
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QBrush(self._paper))
-        self.draw_scene(painter)
-        painter.end()
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.fillRect(self.rect(), QBrush(self._paper))
+            self.draw_scene(painter)
+        finally:        # after an error too: Qt crashes at exit on an open painter
+            painter.end()
 
     def draw_scene(self, painter):
         """Draws everything on the paper.
