@@ -102,9 +102,37 @@ The last line opens Ocellus. Start with a molecule from **Examples ▾**, or **O
 
 Open a terminal in the folder (step 3) and type only the last line. On Windows you can also make a desktop shortcut to `ocellus.exe` in `.venv\Scripts`.
 
+**Linux: add Ocellus to the applications menu.** Open a terminal in the folder (step 3) and paste this block once:
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/ocellus.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Ocellus
+Comment=Symmetry-adapted molecule viewer
+Exec="$PWD/.venv/bin/ocellus" %f
+Icon=$PWD/ocellus/icon.png
+Terminal=false
+Categories=Education;Chemistry;
+StartupWMClass=ocellus
+EOF
+```
+
+Ocellus then appears when you search your applications, and can be pinned like any other. If you move the folder, paste the block again.
+
+**macOS and Linux: start Ocellus from any terminal.** In the folder (step 3), type once:
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$PWD/.venv/bin/ocellus" ~/.local/bin/ocellus
+```
+
+Then `ocellus` or `ocellus file.xyz` works in every folder. If the command is not found, `~/.local/bin` is not in your `PATH`: add the line `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` (Linux) or `~/.zshrc` (macOS) and open a new terminal. If you move the folder, repeat the two lines.
+
 **Update**: repeat steps 2 to 4. What is new is in the [changelog](CHANGELOG.md).
 
-**Uninstall**: Simply delete the folder.
+**Uninstall**: Simply delete the folder. If you added them, also delete the menu entry `~/.local/share/applications/ocellus.desktop` and the shortcut `~/.local/bin/ocellus`.
 
 ### If something goes wrong
 
