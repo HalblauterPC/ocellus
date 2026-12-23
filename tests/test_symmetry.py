@@ -245,8 +245,8 @@ def test_setting_a_free_parameter_moves_the_orbit():
 
 
 @pytest.mark.parametrize('group', ['Oh', 'Ih'])
-def test_electronic_group_of_a_locked_maximal_group(group):
-    """Locked, the group is known without a search; unlocked, the search finds the same."""
+def test_electronic_group_of_a_locked_cubic_group(group):
+    """Locked, only higher groups are searched; unlocked, the full search finds the same."""
     general = [Atom('C', position=[0.7, 1.4, 3.1]), Atom('H', position=[1.1, 2.3, 4.2])]
     order = len(pg.standard_operations(group))
     molecule = Molecule()
@@ -257,3 +257,17 @@ def test_electronic_group_of_a_locked_maximal_group(group):
     # a lone atom in the centre has every operation
     molecule.set_atoms([Atom('Fe', position=[0, 0, 0])], locked_group=group)
     assert molecule.analysis().electronic_group == 'Kh'
+
+
+@pytest.mark.parametrize('make, highest, locked', [
+    (presets.benzene, 'D6h', 'D2h'), (presets.benzene, 'D6h', 'C2v'),
+    (presets.sf6, 'Oh', 'D4h'), (presets.sf6, 'Oh', 'D3d'), (presets.methane, 'Td', 'C3v'),
+    (presets.ethane, 'D3d', 'Cs'), (presets.ch3d, 'Td', 'C3v')])
+def test_electronic_group_higher_than_the_locked_one(make, highest, locked):
+    """A molecule locked into a subgroup keeps its true electronic group."""
+    molecule = Molecule()
+    molecule.set_atoms(make())
+    molecule.choose_group(locked)
+    molecule.lock(True)
+    assert molecule.locked_group == locked
+    assert molecule.analysis().electronic_group == highest

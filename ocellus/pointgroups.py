@@ -24,7 +24,6 @@ import numpy as np
 
 PHI = (1 + sqrt(5)) / 2
 CUBIC = ('T', 'Td', 'Th', 'O', 'Oh', 'I', 'Ih')     # with the icosahedral groups
-MAXIMAL = ('Oh', 'Ih')      # subgroups of no other finite point group
 MAX_AXIS_ORDER = 8          # highest n of Cn, Sn searched and offered
 INVERSION = -np.eye(3)
 X_AXIS, Y_AXIS, Z_AXIS = np.eye(3)

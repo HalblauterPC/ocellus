@@ -62,10 +62,9 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None,
     result.centre = positions.mean(0)
     centred = positions - result.centre
     electronic_labels = [a.electronic_label for a in atoms]
-    if locked_group in pg.MAXIMAL and not sym.is_linear(centred, tol):
-        electronic = locked_group, None     # the atoms have it, and there is no higher group
-    else:
-        electronic = sym.detect_group(centred, electronic_labels, tol)
+    # locked, the electronic group is the locked one or higher
+    known = pg.standard_operations(locked_group) if locked_group else None
+    electronic = sym.detect_group(centred, electronic_labels, tol, known)
     result.electronic_group = electronic[0]
     # without isotopes and ghosts both groups are the same: detect once
     same = electronic if electronic_labels == description_labels else None

@@ -37,9 +37,11 @@ class AtomMatcher:
         self.tol = tol
         ids = label_ids(labels)
         self.same_label = ids[:, None] == ids[None, :]
-        # a few atoms of the rarest label reject most candidate operations quickly
+        # a few atoms of the rarest label reject most candidate operations quickly,
+        # some from all over the molecule nearly all the others
         counts = np.bincount(ids)
         self.probe = np.where(ids == np.argmin(counts))[0][:4]
+        self.spread = np.unique(np.linspace(0, len(ids) - 1, 32).astype(int))
 
     def nearest(self, rows, matrices):
         """Returns, per matrix and given atom, the index of the nearest equal atom after the
@@ -64,12 +66,12 @@ class AtomMatcher:
         nearest, dist = self.nearest(slice(None), np.asarray(matrices))
         return nearest if dist.max() <= self.tol else None
 
-    def probe_distances(self, matrices):
-        """Returns, per matrix, how far it takes the worst probe atom from an equal one."""
-        moved = self.positions[self.probe] @ np.swapaxes(matrices, 1, 2)
+    def worst_distances(self, rows, matrices):
+        """Returns, per matrix, how far it takes the worst of the given atoms from an equal one."""
+        moved = self.positions[rows] @ np.swapaxes(matrices, 1, 2)
         worst = np.zeros(len(matrices))
-        for k in range(len(self.probe)):
-            equal = self.positions[self.same_label[self.probe[k]]]
+        for k, row in enumerate(rows):
+            equal = self.positions[self.same_label[row]]
             dist = np.linalg.norm(moved[:, k, None] - equal, axis=2)
             worst = np.maximum(worst, dist.min(1))
         return worst
@@ -124,13 +126,45 @@ def _triangle_frames(p, q):
     return np.stack([x, np.cross(z, x), z], axis=1)
 
 
-def detect_operations(positions, labels, tol=0.1):
-    """Returns the symmetry operations of centred, non-linear positions (a closed group)."""
+def detect_operations(positions, labels, tol=0.1, known=None):
+    """Returns the symmetry operations of centred, non-linear positions (a closed group).
+
+    known: operations of a group the positions have exactly.  Only candidates beyond them
+    are tested on all atoms; without any, ``known`` itself is returned."""
     positions = np.asarray(positions, float)
     matcher = AtomMatcher(positions, labels, tol)
     candidates = _candidate_operations(positions, matcher.same_label, tol)
+    if known is not None:
+        apart = np.abs(candidates[:, None] - known).max((2, 3)).min(1)
+        candidates = candidates[apart > 1e-6]
     # aligned on two noisy atoms only, a symmetry can miss the others by a few tol
-    candidates = candidates[matcher.probe_distances(candidates) <= 6 * tol]
+    for rows in (matcher.probe, matcher.spread):
+        candidates = candidates[matcher.worst_distances(rows, candidates) <= 6 * tol]
+    elements = _matching_elements(matcher, candidates)
+    if known is not None:
+        if not elements:
+            return known
+        perms, _ = matcher.nearest(slice(None), known)
+        elements = [_signed_permutation(p, d > 0)
+                    for p, d in zip(perms, np.linalg.det(known))] + elements
+    group = exact_group(positions, elements, 1.5 * tol)
+    if group is None:   # some operations don't fit together: add them one by one
+        kept, closed = [], set()
+        for e in elements:
+            if (e.tobytes() not in closed
+                    and exact_group(positions, kept + [e], 1.5 * tol) is not None):
+                kept.append(e)
+                closed = {c.tobytes() for c in _close_elements(kept)}
+        group = exact_group(positions, kept, 1.5 * tol)
+    return group
+
+
+def _matching_elements(matcher, candidates):
+    """Returns the signed permutations of the candidate operations that, refined on all atoms,
+    are symmetries; the best first."""
+    if not len(candidates):
+        return []
+    positions, tol = matcher.positions, matcher.tol
     proper = np.linalg.det(candidates) > 0
     nearest, _ = matcher.nearest(slice(None), candidates)
     for _ in range(3):                  # refine the matrices on all atoms
@@ -144,17 +178,7 @@ def detect_operations(positions, labels, tol=0.1):
             element = _signed_permutation(perm, sign)
             if _element_order(element) <= (1 if sign else 2) * pg.MAX_AXIS_ORDER:
                 found[element.tobytes()] = (miss, element)
-    elements = [e for _, e in sorted(found.values(), key=lambda f: f[0])]
-    group = exact_group(positions, elements, 1.5 * tol)
-    if group is None:   # some operations don't fit together: add them one by one
-        kept, closed = [], set()
-        for e in elements:
-            if (e.tobytes() not in closed
-                    and exact_group(positions, kept + [e], 1.5 * tol) is not None):
-                kept.append(e)
-                closed = {c.tobytes() for c in _close_elements(kept)}
-        group = exact_group(positions, kept, 1.5 * tol)
-    return group
+    return [e for _, e in sorted(found.values(), key=lambda f: f[0])]
 
 
 def _distinct(nearest, proper):
@@ -233,8 +257,9 @@ def exact_group(positions, elements, tol, sweeps=4):
     return ops
 
 
-def detect_group(positions, labels, tol):
-    """Returns (name, operations) of centred positions.
+def detect_group(positions, labels, tol, known=None):
+    """Returns (name, operations) of centred positions;
+    ``known``: see detect_operations.
 
     Linear molecules are named D∞h or C∞v;
     their operations are those of the largest abelian subgroup (D2h or C2v)
@@ -242,7 +267,7 @@ def detect_group(positions, labels, tol):
     """
     positions = np.asarray(positions, float)
     if not is_linear(positions, tol):
-        ops = detect_operations(positions, labels, tol)
+        ops = detect_operations(positions, labels, tol, known)
         return pg.name_group(ops), ops
     frame = linear_frames(positions)[0]
     centrosymmetric = (len(positions) > 0 and AtomMatcher(positions, labels, 0.2)
