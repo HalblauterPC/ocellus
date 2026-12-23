@@ -39,8 +39,10 @@ tool are listed in the corner of the view.
 - **Choose a group.** "describe in" lists the subgroups that fit; 
 All other groups are listed by family; choosing one of those moves the atoms into it. 
 **⟳ frame** (5) switches between equivalent orientations; "tol" is the tolerance of the detection.
+- **Draw on an atom**: the cursor's place on the ball picks the direction of the new bond. It snaps to symmetry axes, ideal bond angles (tetrahedral, trigonal, staggered, eclipsed) and whole fractions of a turn, with points in between where these are few; in the middle of the ball, Ocellus chooses.
+Ctrl puts the new atom on the same kind of site, further out, so its orbit spans the same irreps; Alt puts it where the irreps differ. Dragging from the atom aims freely.
 - **Lock** (L): edit one atom and its images follow. An atom that leaves its plane or axis gets more images; 
-atoms closer than 0.5 Å merge. Ctrl snaps onto a symmetry element (Draw) or stays on it (Move). 
+atoms closer than 0.5 Å merge. Ctrl snaps onto a symmetry element (Draw on empty space) or stays on it (Move). 
 **Site** moves an atom to another kind of position.
 - **Atom list**: one row per set of equivalent atoms (×n). 
 With the symmetry lock and **free parameters** switched on, it shows only the coordinates that are free by symmetry.
@@ -172,7 +174,7 @@ contacts of metal ions are drawn as dotted lines.
 
 1. **Symmetry**: point groups and character tables (`pointgroups`), detection and equivalent atoms (`symmetry`, `analysis`), displacements by irrep (`displacement`).
 2. **Molecule**: `molecule` holds the state described above, and every edit and undo goes through it. 
-It uses `internals` for measurements and constraints and `chemistry` for bonds and Relax; `io` reads and writes files.
+It uses `internals` for measurements and constraints `chemistry` for bonds and Relax, and `placement` for where a drawn atom goes; `io` reads and writes files.
 3. **Window**: the 3D view (`canvas`) and the side panel (`panel`), put together in `app`.
 They redraw whenever the molecule changes.
 

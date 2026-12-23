@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(self.theme)
         self.molecule.listeners.append(self._molecule_changed)
         self.canvas.selectionChanged.connect(self.panel.show_selection)
+        self.canvas.noteRaised.connect(lambda text: self.statusBar().showMessage(text, 4000))
         self.canvas.atomMenuRequested.connect(self.atom_menu)
         self._refresh_timer = QTimer(singleShot=True, interval=40)   # coalesces edits
         self._refresh_timer.timeout.connect(self.panel.refresh)

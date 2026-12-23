@@ -85,7 +85,14 @@ class DrawAtom(Drag):
 
     def release(self, x, y, dragged, modifiers):
         canvas = self.canvas
+        if canvas.molecule.displacing:          # never creates atoms
+            return
         position = canvas.placement(self.start, x, y, dragged, modifiers)
+        if position is None:
+            canvas.noteRaised.emit('no free place with the same irreps: the atom sits on a point'
+                                   if modifiers & Qt.ControlModifier else
+                                   'no place with other irreps within a bond length')
+            return
         index = canvas.molecule.add_atom(canvas.brush.moved_to(position))
         if index is not None:
             canvas.set_selection([index])

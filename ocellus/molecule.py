@@ -7,12 +7,12 @@ from typing import NamedTuple
 
 import numpy as np
 
-from . import chemistry, internals
+from . import chemistry, internals, placement
 from . import displacement as disp
 from . import pointgroups as pg
 from . import symmetry as sym
 from .analysis import analyze, standard_coordinates
-from .elements import Atom
+from .elements import Atom, covalent_radius
 
 
 class Grabbed(NamedTuple):
@@ -399,6 +399,56 @@ class Molecule:
             return [np.asarray(position, float)]
         ops = pg.standard_operations(self.locked_group)
         return [q for _, q, _, _ in sym.expand([(None, self._snap(position))], ops)]
+
+    # ------------------------------------------------- where a bonded atom goes
+    def _bonding_site(self, i):
+        """Returns (centre, atom i as a placement.Site)."""
+        centre, ops, perms = self._symmetry()
+        x = self.positions - centre
+        fixing = ops[perms[:, i] == i]
+
+        def bonds_of(j, without=()):
+            return np.array([pg.unit(x[k] - x[j]) for k in self.neighbours(j)
+                             if k not in without]).reshape(-1, 3)
+        partners = list(self.neighbours(i))
+        second = bonds_of(partners[0], (i,)) if len(partners) == 1 else np.zeros((0, 3))
+        return centre, placement.Site(self.atoms[i].element, sym.fixed_projector(fixing) @ x[i],
+                                      bonds_of(i), second, ops, fixing)
+
+    def bonded_position(self, i, element, choose, right, up, other_site=False):
+        """Returns where a new ``element`` atom bonded to atom i goes: one bond length away,
+        in one of the directions of ``placement.directions``.
+        ``choose``: None for the ideal one closest to a sensible default, else a function
+        direction -> cost, the lowest wins.
+        ``other_site``: only where its orbit spans other irreps than that of atom i;
+        None if there is no such place."""
+        centre, site = self._bonding_site(i)
+        bond = covalent_radius(site.element) + covalent_radius(element)
+        default = placement.default_direction(site.neighbours, right, up)
+        ways = placement.directions(site, bond, up, everywhere=other_site,
+                                    between=choose is not None)
+        if not other_site and not len(ways):
+            ways = [default]
+        for d in sorted(ways, key=choose or (lambda d: -(d @ default))):
+            new = site.position + bond * d
+            if not other_site or not placement.same_irreps(
+                    site.position, self._snap(new) if self.locked_group else new,
+                    site.operations):
+                return centre + new
+        return None
+
+    def position_beyond(self, i, element, right, up):
+        """Returns where a new ``element`` atom goes on the same kind of site as atom i,
+        a bond length further out, so that both orbits span the same irreps.
+        Returns None if there is no such place (an atom on a point)."""
+        centre, site = self._bonding_site(i)
+        others = [(a.element, a.position - centre) for a in self.atoms]
+        new = placement.outwards(site, element, others,
+                                 placement.default_direction(site.neighbours, right, up))
+        if new is None or self.locked_group and not placement.same_irreps(
+                site.position, self._snap(new), site.operations):
+            return None
+        return centre + new
 
     def set_label(self, i, element, isotope, ghost):
         if self.displacing:

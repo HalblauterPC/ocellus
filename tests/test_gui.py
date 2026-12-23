@@ -875,3 +875,61 @@ def test_the_character_table_can_be_dragged_and_never_exceeds_its_rows(window, a
     panel.table_toggle.setChecked(True)
     app.processEvents()
     assert panel.sections.sizes()[0] == full - 60
+
+
+# ------------------------------------------------------------- draw on an atom
+@pytest.fixture
+def lone_nitrogen(window):
+    """N at the centre of C3v, seen along -y: x to the right, z up."""
+    window.molecule.set_atoms([Atom('N', None, [0, 0, 0])], locked_group='C3v')
+    window.canvas.view_rotation = np.array([[1.0, 0, 0], [0, 0, 1], [0, -1, 0]])
+    window.canvas.fit()
+    window.canvas.set_tool('draw')
+    window.canvas.brush = Atom('H')
+    return window
+
+
+def at_angle(canvas, degrees, fraction=0.8):
+    """The screen point on the first atom, ``degrees`` counterclockwise from the right."""
+    (x, y), = canvas.project(canvas.molecule.positions[0])[0]
+    r = fraction * ball_radius(canvas.molecule.atoms[0].element) * canvas.zoom
+    t = np.radians(degrees)
+    return x + r * np.cos(t), y - r * np.sin(t)
+
+
+def test_the_cursor_on_an_atom_picks_the_direction(lone_nitrogen):
+    from PySide6.QtCore import Qt
+    canvas = lone_nitrogen.canvas
+    for degrees, images in ((90, 1), (4, 3), (-86, 1)):
+        canvas.update_preview(*at_angle(canvas, degrees), Qt.NoModifier)
+        assert len(canvas._preview) == images               # on the C3 axis: one atom
+        direction = pg.unit(canvas._preview[0])
+        if images == 1:
+            assert np.allclose(direction, [0, 0, np.sign(degrees)], atol=1e-9)
+
+
+def test_ctrl_and_alt_on_an_atom(lone_nitrogen):
+    from PySide6.QtCore import Qt
+    canvas, molecule = lone_nitrogen.canvas, lone_nitrogen.molecule
+    canvas.update_preview(*at_angle(canvas, 0), Qt.ControlModifier)
+    assert len(canvas._preview) == 1                        # stays on the axis
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    from PySide6.QtCore import QPoint
+    x, y = at_angle(canvas, 70)
+    where = QPoint(round(x), round(y))
+    canvas.update_preview(where.x(), where.y(), Qt.AltModifier)
+    assert len(canvas._preview) > 1                         # leaves it
+    shown = np.array(canvas._preview)
+    qt_test.mousePress(canvas, Qt.LeftButton, Qt.AltModifier, where)
+    qt_test.mouseRelease(canvas, Qt.LeftButton, Qt.AltModifier, where)
+    assert np.allclose(molecule.positions[1:], shown)       # the click does what was shown
+
+
+def test_ctrl_on_a_point_site_says_so(window):
+    from PySide6.QtCore import Qt
+    window.molecule.set_atoms([Atom('C', None, [0, 0, 0])], locked_group='Td')
+    window.canvas.fit()
+    window.canvas.set_tool('draw')
+    click(window.canvas, 0, Qt.ControlModifier)
+    assert len(window.molecule.atoms) == 1
+    assert 'same irreps' in window.statusBar().currentMessage()

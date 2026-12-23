@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import drags
 from . import pointgroups as pg
-from .elements import TETRAHEDRAL_DEGREES, Atom, ball_radius, colors, covalent_radius
+from .elements import Atom, ball_radius, colors, covalent_radius
 from .shapes import (
     SEAM_OVERLAP,
     ball_colors,
@@ -31,6 +31,7 @@ from .viewcube import ViewCube, draw_triad
 # layers: what is on top at equal depth
 PLANES, AXES, STICKS, BALLS, MARKERS, ARROWS = range(6)
 
+# ' · ' separates commands; a line after '\n' starts at the left edge of the one above
 HINTS = {
     'rotate': 'drag: rotate · ctrl-drag: turn in the screen plane · shift/middle-drag: pan'
               ' · wheel: zoom'
@@ -38,8 +39,10 @@ HINTS = {
     'move': 'click: select · drag: move the selection · drag on empty space: select in a'
             ' rectangle (shift: add) · ctrl: stay on the plane or axis'
             ' · right click on an atom: arrows, group, fix',
-    'draw': 'click empty: place atom · click atom: add bonded atom · drag from atom: aim'
-            ' · ctrl: onto a plane or axis',
+    'draw': 'click empty: place atom (ctrl: onto a plane or axis)'
+            ' · click atom: add bonded atom, the cursor picks the direction'
+            '\nctrl: force same irrep - alt: force different irreps'
+            ' · drag from atom: aim freely (ctrl: onto a plane or axis)',
     'erase': 'click atom: delete (locked: deletes the whole orbit)',
 }
 DISPLACEMENT_HINT = ('displacing · drag: move · lock or alt: the orbit moves in its irrep'
@@ -48,11 +51,15 @@ CURSORS = {'rotate': Qt.ArrowCursor, 'move': Qt.PointingHandCursor,
            'draw': Qt.CrossCursor, 'erase': Qt.PointingHandCursor}
 BOND_HALF_WIDTH = 0.105     # Å
 DOT_RADIUS, DOT_SPACING = 0.07, 0.24    # Å, of the dotted hydrogen bonds
+# × the ball radius: the draw tool picks the direction itself inside DEFAULT_ZONE,
+# and the bond lies in the screen plane from RIM on
+DEFAULT_ZONE, RIM = 0.25, 0.75
 CLICK_RADIUS = 4            # px: a press that moves less is a click
 
 
 class Canvas(QWidget):
     selectionChanged = Signal(list)
+    noteRaised = Signal(str)                    # for the status bar
     atomMenuRequested = Signal(int, QPointF)    # right click on an atom: (atom, global position)
 
     def __init__(self, molecule, parent=None):
@@ -705,11 +712,14 @@ class Canvas(QWidget):
             return
         painter.setPen(QColor(self.theme.muted))
         painter.setFont(QFont('DejaVu Sans', round(9 * self.ui_scale)))
-        lines = self.hint_lines()
-        height = painter.fontMetrics().height()
-        box = QRectF(12, self.height() - 12 - len(lines) * height, self.width() - 24,
-                     len(lines) * height)
-        painter.drawText(box, Qt.AlignRight | Qt.AlignBottom, '\n'.join(lines))
+        metrics = painter.fontMetrics()
+        bottom = self.height() - 12
+        for command in reversed(self.hint_lines()):
+            lines = command.split('\n')
+            left = self.width() - 12 - max(map(metrics.horizontalAdvance, lines))
+            for line in reversed(lines):
+                painter.drawText(QPointF(left, bottom - metrics.descent()), line)
+                bottom -= metrics.height()
 
     # ------------------------------------------------------------ interaction
     def set_tool(self, tool):
@@ -839,16 +849,43 @@ class Canvas(QWidget):
         return [int(i) for i in np.where(inside)[0] if i not in hidden]
 
     def placement(self, start, x, y, dragged, modifiers):
-        """Returns where the draw tool puts an atom:
-        at the cursor (in the plane through the view centre), or bonded to atom ``start``;
-        ctrl snaps it onto a symmetry element."""
+        """Returns where the draw tool puts an atom, or None if there is no such place:
+
+        - on empty paper (``start`` None): at the cursor, in the plane through the view centre
+        - on atom ``start``: bonded to it, in the snapped direction the cursor points to;
+          ctrl: on the same kind of site, further out; alt: on another kind of site
+        - ``dragged`` from atom ``start``: bonded to it, towards the cursor
+
+        On empty paper and while dragging, ctrl snaps onto a symmetry element."""
+        if start is not None and not dragged:
+            return self._position_on_atom(start, x, y, modifiers)
         if start is None:
             position = self.unproject(x, y, 0.0)
         else:
-            position = self._bonded_position(start, (x, y) if dragged else None)
+            atom = self.molecule.atoms[start]
+            tip = self.unproject(x, y, self.depth_of(atom.position))
+            bond = covalent_radius(atom.element) + covalent_radius(self.brush.element)
+            position = atom.position + bond * pg.unit(tip - atom.position)
         if modifiers & Qt.ControlModifier:
             position = self.molecule.snap_to_element(position)
         return position
+
+    def _position_on_atom(self, i, x, y, modifiers):
+        atom, element = self.molecule.atoms[i], self.brush.element
+        right, up, nearer = self.view_rotation
+        if modifiers & Qt.ControlModifier:
+            return self.molecule.position_beyond(i, element, right, up)
+        (centre,), _ = self.project(atom.position)
+        cursor = np.array([x - centre[0], centre[1] - y]) / (ball_radius(atom.element) * self.zoom)
+        distance = np.linalg.norm(cursor)
+        cursor /= max(distance, RIM)
+
+        def cost(direction):        # of two that look the same, the one in front
+            seen = np.array([direction @ right, direction @ up])
+            return np.linalg.norm(cursor - seen) + 0.05 * (direction @ nearer < -1e-6)
+        choose = cost if distance > DEFAULT_ZONE else None
+        return self.molecule.bonded_position(i, element, choose, right, up,
+                                             other_site=bool(modifiers & Qt.AltModifier))
 
     def update_preview(self, x, y, modifiers):
         if self.molecule.displacing:
@@ -856,12 +893,11 @@ class Canvas(QWidget):
         else:
             drawing = isinstance(self._drag, drags.DrawAtom)
             start = self._drag.start if drawing else self.atom_at(x, y)
-            dragged = drawing and start is not None
-            self._preview = self.molecule.preview(
-                self.placement(start, x, y, dragged, modifiers))
+            position = self.placement(start, x, y, drawing and self._dragging, modifiers)
+            self._preview = [] if position is None else self.molecule.preview(position)
         self.update()
 
-    def keyPressEvent(self, event):         # ctrl changes the draw preview at once
+    def keyPressEvent(self, event):         # ctrl and alt change the draw preview
         self._modifier_changed(event)
         super().keyPressEvent(event)
 
@@ -870,40 +906,9 @@ class Canvas(QWidget):
         super().keyReleaseEvent(event)
 
     def _modifier_changed(self, event):
-        if self.tool == 'draw' and event.key() == Qt.Key_Control:
+        if self.tool == 'draw' and event.key() in (Qt.Key_Control, Qt.Key_Alt):
             where = self.mapFromGlobal(self.cursor().pos())
             self.update_preview(where.x(), where.y(), event.modifiers())
-
-    def _bonded_position(self, i, target):
-        """Returns where a new atom bonded to atom i goes:
-        towards ``target`` (screen point) if given,
-        else in a sensible direction away from the neighbours."""
-        atom = self.molecule.atoms[i]
-        bond = covalent_radius(atom.element) + covalent_radius(self.brush.element)
-        if target is not None:
-            tip = self.unproject(*target, self.depth_of(atom.position))
-            return atom.position + bond * pg.unit(tip - atom.position)
-        neighbours = [pg.unit(self.molecule.atoms[j].position - atom.position)
-                      for j in self.molecule.neighbours(i)]
-        right = self.view_rotation.T @ pg.X_AXIS
-        up = self.view_rotation.T @ pg.Y_AXIS
-        if not neighbours:
-            direction = right
-        elif len(neighbours) == 1:             # tetrahedral angle, towards screen-up
-            u = neighbours[0]
-            w = up - np.dot(up, u) * u
-            if np.linalg.norm(w) < 1e-3:
-                w = right - np.dot(right, u) * u
-            angle = np.radians(TETRAHEDRAL_DEGREES)
-            direction = cos(angle) * u + sin(angle) * pg.unit(w)
-        else:                                  # away from the neighbours
-            away = -np.sum(neighbours, axis=0)
-            if np.linalg.norm(away) < 0.2:
-                away = np.cross(neighbours[0], neighbours[1])
-                if np.linalg.norm(away) < 1e-3:
-                    away = np.cross(neighbours[0], up)
-            direction = pg.unit(away)
-        return atom.position + bond * direction
 
     def _delete(self, indices):
         self.molecule.delete(indices)
