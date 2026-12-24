@@ -57,7 +57,7 @@ With the symmetry lock and **free parameters** switched on, it shows only the co
 
 ## Install and run
 
-No programming needed: install Python, download Ocellus and copy three commands. It takes about 1 GB of disk space.
+No programming needed: install Python, download Ocellus and copy three commands. It takes about 350 MB of disk space.
 
 ### 1. Install Python (3.10 or newer)
 

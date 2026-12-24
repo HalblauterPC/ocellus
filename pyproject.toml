@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Ocellus: a symmetry-adapted molecule viewer (point groups, unique atoms, displacements)"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["PySide6>=6.5", "numpy>=1.22"]
+# Essentials has all the Qt modules used here; the full PySide6 adds a web engine, 3D, ... (430 MB)
+dependencies = ["PySide6-Essentials>=6.5", "numpy>=1.22"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "Paul A. Albrecht"}]
