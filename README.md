@@ -56,101 +56,38 @@ With the symmetry lock and **free parameters** switched on, it shows only the co
 - **Export ▾**: Qray geometry or xyz (Ctrl+E), a Qray scan along a displacement, or a figure (Ctrl+Shift+E) as SVG, PDF, PNG or JPG.
 - **View ▾**: how images are drawn (1–4), mirror planes (P), axes (A), inversion centre (I), atom numbers (N), dark mode (Ctrl+D). Click the cube to look along a direction.
 
-## Install and run
+## Install
 
-No programming needed: install Python, download Ocellus and copy three commands. It takes about 350 MB of disk space.
+Download the app for your system from the [latest release](https://github.com/HalblauterPC/ocellus/releases/latest) and unpack it. Nothing else is needed.
 
-### 1. Install Python (3.10 or newer)
+- **Windows** (`…-Windows-x86_64.zip`): right click → *Extract All…*, then open `Ocellus.exe` in the new folder.
+  If Windows warns about an unknown app: *More info* → *Run anyway*.
+- **macOS, Apple chips** (`…-macOS-arm64.zip`): open `Ocellus.app`.
+  If macOS blocks it: *System Settings* → *Privacy & Security* → *Open Anyway*.
+- **Linux** (`…-Linux-x86_64.tar.gz`): start `ocellus` in the unpacked folder. Needs Ubuntu 22.04, Debian 12 or newer.
 
-- **Windows, macOS**: run the installer from
-  [python.org/downloads](https://www.python.org/downloads/) with its default settings.
-- **Linux**: usually already there. On Debian and Ubuntu, also run `sudo apt install python3-venv`.
+The warnings appear because the apps are not signed. Keep the files of the folder together. To uninstall, delete it.
 
-### 2. Download Ocellus
+Start with a molecule from **Examples ▾**, or **Open** your own `.xyz` file.
 
-On this project's GitHub page, click the green **Code** button, then **Download ZIP**.
-Unpack it (Windows: right click → *Extract All…*) and put the folder `ocellus-main` where you want to keep it. If you move it later, repeat step 4.
+Ocellus is developed on Linux and tried by hand on Windows; on macOS only the automatic tests run.
 
-### 3. Open a terminal in that folder
+### With Python
 
-Open the folder that contains the file `README.md`, then:
-
-- **Windows**: click into the address bar, type `powershell` and press Enter.
-- **macOS**: open the app *Terminal*, type `cd` and a space, drag the folder into the window and press Enter.
-- **Linux**: right click into the folder → *Open Terminal Here* (the name varies).
-
-### 4. Install and start
-
-Copy the lines one at a time, pressing Enter after each. The second one downloads a few hundred MB; wait until you can type again.
-
-Windows:
-
-```powershell
-py -m venv .venv
-.venv\Scripts\python -m pip install .
-.venv\Scripts\ocellus
-```
-
-macOS and Linux:
+For other systems, such as Macs with Intel chips, with Python 3.10 or newer:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install .
-.venv/bin/ocellus
+python3 -m venv ocellus
+ocellus/bin/python -m pip install https://github.com/HalblauterPC/ocellus/archive/refs/heads/main.zip
+ocellus/bin/ocellus
 ```
 
-The last line opens Ocellus. Start with a molecule from **Examples ▾**, or **Open** your own `.xyz` file.
-
-### Next time
-
-Open a terminal in the folder (step 3) and type only the last line. On Windows you can also make a desktop shortcut to `ocellus.exe` in `.venv\Scripts`.
-
-**Linux: add Ocellus to the applications menu.** Open a terminal in the folder (step 3) and paste this block once:
-
-```bash
-mkdir -p ~/.local/share/applications
-cat > ~/.local/share/applications/ocellus.desktop <<EOF
-[Desktop Entry]
-Type=Application
-Name=Ocellus
-Comment=Symmetry-adapted molecule viewer
-Exec="$PWD/.venv/bin/ocellus" %f
-Icon=$PWD/ocellus/icon.png
-Terminal=false
-Categories=Education;Chemistry;
-StartupWMClass=ocellus
-EOF
-```
-
-Ocellus then appears when you search your applications, and can be pinned like any other. If you move the folder, paste the block again.
-
-**macOS and Linux: start Ocellus from any terminal.** In the folder (step 3), type once:
-
-```bash
-mkdir -p ~/.local/bin
-ln -sf "$PWD/.venv/bin/ocellus" ~/.local/bin/ocellus
-```
-
-Then `ocellus` or `ocellus file.xyz` works in every folder. If the command is not found, `~/.local/bin` is not in your `PATH`: add the line `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` (Linux) or `~/.zshrc` (macOS) and open a new terminal. If you move the folder, repeat the two lines.
-
-**Update**: repeat steps 2 to 4. What is new is in the [changelog](CHANGELOG.md).
-
-**Uninstall**: Simply delete the folder. If you added them, also delete the menu entry `~/.local/share/applications/ocellus.desktop` and the shortcut `~/.local/bin/ocellus`.
-
-### If something goes wrong
-
-| Message | What to do |
-|---|---|
-| `py` or `python3` is not found | Install Python (step 1), then open a new terminal. |
-| `Directory '.' is not installable` | The terminal is in the wrong folder (step 3). |
-| `ensurepip is not available` (Linux) | `sudo apt install python3-venv`, then start step 4 again. |
-| `Could not load the Qt platform plugin "xcb"` (Linux) | `sudo apt install libxcb-cursor0` |
-
-Ocellus is tested on Linux; Windows and macOS should work, but are not tested regularly.
+On Windows, write `py` instead of `python3` and `ocellus\Scripts\` instead of `ocellus/bin/`.
+If Linux reports a missing Qt plugin "xcb", run `sudo apt install libxcb-cursor0`.
 
 ### For developers
 
-Editable, with the test tools (without PySCF on Macs with Apple chips, where it would have to be compiled; its tests are skipped there):
+In a copy of this repository, with the test tools (PySCF is left out on Macs with Apple chips, and its tests are skipped there):
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[test]' ruff

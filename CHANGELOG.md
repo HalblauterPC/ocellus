@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not yet released)
+## 0.1.0 (2026-12-24)
 
 First public version.
 
@@ -18,5 +18,5 @@ First public version.
   Qray scans.
 - **Figures** as SVG, PDF, PNG or JPG.
 
-Known limits: tested by hand only on Linux. Relax is a sketching aid, not a force field, and
+Known limits: not yet tried by hand on macOS. Relax is a sketching aid, not a force field, and
 rearranges large disordered clusters strongly.

@@ -3,6 +3,7 @@ message: If you use Ocellus, please cite it.
 type: software
 title: "Ocellus: a symmetry-adapted molecule viewer"
 version: 0.1.0
+date-released: 2026-12-24
 license: Apache-2.0
 repository-code: "https://github.com/HalblauterPC/ocellus"
 authors:
