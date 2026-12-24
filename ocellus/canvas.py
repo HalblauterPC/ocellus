@@ -37,7 +37,8 @@ HINTS = {
               ' · wheel: zoom'
               ' · right click on an atom: arrows, group, fix',
     'move': 'click: select · drag: move the selection · drag on empty space: select in a'
-            ' rectangle (shift: add) · ctrl: stay on the plane or axis'
+            ' rectangle (shift: add) · element box: replace the selected atoms'
+            ' · ctrl: stay on the plane or axis'
             ' · right click on an atom: arrows, group, fix',
     'draw': 'click empty: place atom (ctrl: onto a plane or axis)'
             ' · click atom: add bonded atom, the cursor picks the direction'

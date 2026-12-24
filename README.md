@@ -50,6 +50,7 @@ With the symmetry lock and **free parameters** switched on, it shows only the co
 - **Relax** (X) tidies up bond lengths and angles by rules of thumb and keeps the symmetry and the constraints. 
 *It is an empirical sketching aid, not a force field or quantum chemical calculation!*
 - **Displace** (D) moves atoms away from a fixed reference: with the lock on, within the irrep chosen in the Γ column; with the lock off, freely. Leaving the mode restores the reference.
+- **Replace atoms**: select them with Move and choose another element in the toolbar, or type it and press Enter. With the lock on, their images change too.
 - **Right click on an atom**: move along x, y or z, group atoms, or fix them.
 - **Qray input**: edit the block in the panel and press Enter to apply it.
 - **Export ▾**: Qray geometry or xyz (Ctrl+E), a Qray scan along a displacement, or a figure (Ctrl+Shift+E) as SVG, PDF, PNG or JPG.

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .canvas import Canvas
-from .elements import Atom
+from .elements import Atom, parse_label
 from .figure import save_figure
 from .io import read_file, read_qray, read_xyz, scan_block, write_xyz, write_zmatrix
 from .molecule import Molecule
@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         self.apply_theme(self.theme)
         self.molecule.listeners.append(self._molecule_changed)
         self.canvas.selectionChanged.connect(self.panel.show_selection)
+        self.canvas.selectionChanged.connect(self.update_label_box)
         self.canvas.noteRaised.connect(lambda text: self.statusBar().showMessage(text, 4000))
         self.canvas.atomMenuRequested.connect(self.atom_menu)
         self._refresh_timer = QTimer(singleShot=True, interval=40)   # coalesces edits
@@ -154,15 +155,23 @@ class MainWindow(QMainWindow):
         for key, (text, tooltip, shortcut) in TOOLS.items():
             action = self._action(bar, text, tooltip, checkable=True, shortcut=shortcut,
                                   checked=key == 'rotate')
-            action.toggled.connect(lambda on, k=key: on and self.canvas.set_tool(k))
+            action.toggled.connect(lambda on, k=key: on and self._set_tool(k))
             tool_group.addAction(action)
             self.tool_actions[key] = action
-        self.brush_box = QComboBox(editable=True, fixedWidth=96)
-        self.brush_box.addItems(BRUSH_LABELS)
-        self.brush_box.setCurrentText('C')
-        self.brush_box.setToolTip('Atom to draw: C, N, H(2) or D, ghost H*')
-        self.brush_box.currentTextChanged.connect(self._set_brush)
-        bar.addWidget(self.brush_box)
+        self.label_box = QComboBox(editable=True, fixedWidth=96,
+                                   insertPolicy=QComboBox.NoInsert)
+        self.label_box.addItems(BRUSH_LABELS)
+        self.label_box.setCurrentText('C')
+        self.label_box.lineEdit().setPlaceholderText('mixed')
+        self.label_box.setToolTip('Atom to draw: C, N, H(2) or D, ghost H*\n'
+                                  'Move, with atoms selected: their element; choose another, or '
+                                  'type it and press Enter, to replace them')
+        self.label_box.currentTextChanged.connect(self._set_brush)
+        # typing passes through other elements (C, Cl), so atoms change only on Enter or a choice
+        self.label_box.activated.connect(self._replace_selected)
+        self.label_box.lineEdit().returnPressed.connect(self._replace_selected)
+        self.label_box.lineEdit().editingFinished.connect(self.update_label_box)
+        bar.addWidget(self.label_box)
 
     def _add_modes(self, bar):
         self.lock_action = self._action(
@@ -306,6 +315,7 @@ class MainWindow(QMainWindow):
             action.setChecked(on)
             action.blockSignals(False)
         self.relax_action.setEnabled(not molecule.displacing)
+        self.update_label_box()
 
     def relax(self):
         moved = self.molecule.relax()
@@ -338,7 +348,49 @@ class MainWindow(QMainWindow):
         menu.popup(where.toPoint())
         return menu
 
+    def _set_tool(self, tool):
+        self.canvas.set_tool(tool)
+        self.update_label_box()
+
+    def _box_shows_selection(self):
+        """Tells whether the label box stands for the selected atoms, not for the brush."""
+        return self.canvas.tool == 'move' and bool(self.canvas.selection)
+
+    def update_label_box(self):
+        """Shows the label of the selected atoms (move tool; blank if they differ),
+        else the brush."""
+        box, label = self.label_box, self.canvas.brush.label
+        if self._box_shows_selection():
+            labels = {self.molecule.atoms[i].label for i in self.canvas.selection}
+            label = labels.pop() if len(labels) == 1 else ''
+        try:
+            if Atom.from_label(box.currentText(), [0, 0, 0]).label == label:
+                return           # says so already, perhaps as D for H(2), or is being typed
+        except ValueError:
+            pass
+        box.blockSignals(True)
+        box.setCurrentIndex(box.findText(label))
+        box.setEditText(label)
+        box.blockSignals(False)
+
+    def _replace_selected(self):
+        """Turns the selected atoms into the element of the label box (move tool)."""
+        text = self.label_box.currentText()
+        if not self._box_shows_selection() or not text.strip():
+            return
+        if self.molecule.displacing:
+            self.statusBar().showMessage('leave displacement mode to replace atoms', 4000)
+        else:
+            try:
+                self.molecule.set_labels(self.canvas.selection, *parse_label(text))
+            except ValueError as ex:
+                self.statusBar().showMessage(str(ex), 4000)
+        self.update_label_box()
+        self.canvas.setFocus()      # so that Del and the tool keys work again
+
     def _set_brush(self, text):
+        if self._box_shows_selection():
+            return               # _replace_selected waits for Enter
         try:
             self.canvas.brush = Atom.from_label(text, [0, 0, 0])
         except ValueError:

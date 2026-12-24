@@ -684,6 +684,7 @@ class Panel(QWidget):
         if not self._updating:
             atoms = [item.data(0, ATOM) for item in self.tree.selectedItems()]
             self.main_window.canvas.set_selection(atoms, emit=False)
+            self.main_window.update_label_box()
             self.update_measurement()
 
     def _edit(self, item, column):
@@ -699,7 +700,7 @@ class Panel(QWidget):
         i, text = item.data(0, ATOM), item.text(column)
         try:
             if column == 1:
-                self.molecule.set_label(i, *parse_label(text))
+                self.molecule.set_labels([i], *parse_label(text))
             elif column in COORDINATE_COLUMNS and item.data(column, PARAMETER):
                 name = item.data(column, PARAMETER)
                 value = number(text.replace('=', ' ').split()[-1])      # "r 1.2", "r = 1.2", "1.2"

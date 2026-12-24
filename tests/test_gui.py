@@ -933,3 +933,111 @@ def test_ctrl_on_a_point_site_says_so(window):
     click(window.canvas, 0, Qt.ControlModifier)
     assert len(window.molecule.atoms) == 1
     assert 'same irreps' in window.statusBar().currentMessage()
+
+
+# --------------------------------------------- the label box replaces atoms (move tool)
+def choose_label(window, label):
+    """Picks an entry of the drop-down, as a click on it does."""
+    box = window.label_box
+    index = box.findText(label)
+    box.setCurrentIndex(index)
+    box.activated.emit(index)
+
+
+def type_label(window, text):
+    qt_test = pytest.importorskip('PySide6.QtTest').QTest
+    edit = window.label_box.lineEdit()
+    edit.setFocus()
+    edit.selectAll()
+    qt_test.keyClicks(edit, text)
+    qt_test.keyClick(edit, QtCore.Qt.Key_Return)
+
+
+def labels(window):
+    return [a.label for a in window.molecule.atoms]
+
+
+@pytest.fixture
+def moving_water(window):
+    window.load_preset('Water (C2v)')
+    window.tool_actions['move'].trigger()
+    return window
+
+
+def test_label_box_shows_the_selection_or_the_brush(moving_water):
+    window, box = moving_water, moving_water.label_box
+    assert box.currentText() == 'C'
+    click(window.canvas, 0)
+    assert box.currentText() == 'O'
+    window.canvas.set_selection([1, 2])
+    assert box.currentText() == 'H'
+    window.canvas.select_all()
+    assert box.currentText() == ''                          # O and H
+    window.panel.refresh()
+    window.panel.tree.clearSelection()
+    window.panel._items[0].setSelected(True)                # selected in the atom list
+    assert box.currentText() == 'O'
+    window.tool_actions['draw'].trigger()
+    assert box.currentText() == window.canvas.brush.label == 'C'
+    window.tool_actions['move'].trigger()
+    assert box.currentText() == 'O'
+    window.canvas.set_selection([])
+    assert box.currentText() == 'C'
+
+
+@pytest.mark.parametrize('change', [choose_label, type_label])
+def test_label_box_replaces_all_selected_atoms_in_one_step(moving_water, change):
+    window = moving_water
+    before = window.molecule.positions
+    window.canvas.set_selection([2, 0])                     # H and O: mixed
+    undo_steps = len(window.molecule._undo)
+    change(window, 'Cl')
+    assert labels(window) == ['Cl', 'H', 'Cl']
+    assert np.array_equal(window.molecule.positions, before)
+    assert window.canvas.selection == [2, 0] and window.canvas.tool == 'move'
+    assert window.canvas.brush.label == 'C'
+    assert len(window.molecule._undo) == undo_steps + 1     # not one more for the C of Cl
+    window.molecule.undo()
+    assert labels(window) == ['O', 'H', 'H'] and window.label_box.currentText() == ''
+
+
+def test_label_box_takes_labels_outside_its_list(moving_water):
+    window = moving_water
+    window.canvas.set_selection([1])
+    type_label(window, 'D')
+    assert labels(window) == ['O', 'H(2)', 'H']
+    type_label(window, 'Se')
+    assert labels(window) == ['O', 'Se', 'H'] and window.label_box.currentText() == 'Se'
+    type_label(window, 'Xx')
+    assert labels(window) == ['O', 'Se', 'H'] and window.label_box.currentText() == 'Se'
+    assert 'unknown element' in window.statusBar().currentMessage()
+
+
+def test_label_box_replaces_whole_orbits_when_locked(moving_water):
+    window = moving_water
+    window.molecule.lock(True)
+    before = window.molecule.positions
+    hydrogen = labels(window).index('H')
+    window.canvas.set_selection([hydrogen])
+    choose_label(window, 'F')
+    assert sorted(labels(window)) == ['F', 'F', 'O']
+    assert window.molecule.locked_group == 'C2v'
+    assert np.allclose(window.molecule.positions, before)
+    assert window.canvas.selection == [hydrogen]
+
+
+def test_label_box_leaves_a_displaced_molecule_alone(moving_water):
+    window = moving_water
+    window.displace_action.trigger()
+    assert window.molecule.displacing
+    window.canvas.set_selection([1, 2])
+    choose_label(window, 'F')
+    assert labels(window) == ['O', 'H', 'H'] and window.label_box.currentText() == 'H'
+    assert 'displacement mode' in window.statusBar().currentMessage()
+
+
+def test_label_box_still_picks_the_brush(moving_water):
+    window = moving_water                                   # nothing selected
+    type_label(window, 'Cl')
+    assert window.canvas.brush.label == 'Cl' and window.canvas.tool == 'draw'
+    assert labels(window) == ['O', 'H', 'H']

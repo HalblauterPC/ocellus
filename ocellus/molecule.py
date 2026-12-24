@@ -450,12 +450,23 @@ class Molecule:
             return None
         return centre + new
 
-    def set_label(self, i, element, isotope, ghost):
+    def set_labels(self, indices, element, isotope, ghost):
+        """Turns atoms into another element, isotope or ghost, in place and in one undo step
+        (in locked mode: their orbits).
+        The atoms keep their positions and indices.
+        Displacement mode, whose reference is fixed, changes nothing."""
         if self.displacing:
             return
+        if self.locked_group:
+            changing = [self.unique_atoms[k] for k in {self.image_of[i][0] for i in indices}]
+        else:
+            changing = [self.atoms[i] for i in indices]
+        new = (element, isotope, ghost)
+        if all((a.element, a.isotope, a.ghost) == new for a in changing):
+            return
         self.push_undo()
-        atom = self.unique_atoms[self.image_of[i][0]] if self.locked_group else self.atoms[i]
-        atom.element, atom.isotope, atom.ghost = element, isotope, ghost
+        for atom in changing:
+            atom.element, atom.isotope, atom.ghost = new
         if self.locked_group:
             self._expand()
         self.changed()
