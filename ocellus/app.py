@@ -244,7 +244,10 @@ class MainWindow(QMainWindow):
             self._menu_action(menu, text, lambda on, k=key: self._toggle_view(k, on), shortcut,
                               checkable=True, checked=self.canvas.show[key])
         menu.addSeparator()
-        self._menu_action(menu, 'Next frame of the unit cell', self._next_frame, '5')
+        self._menu_action(menu, 'Next asymmetric unit', self.next_unit, '5')
+        self.frame_action = self._menu_action(menu, 'Next orientation of the axes',
+                                              self.molecule.next_frame)
+        menu.aboutToShow.connect(self._enable_next_frame)
         self._menu_action(menu, 'Fit the molecule', self.canvas.fit, 'F')
         self._menu_action(menu, 'Dark mode', self._toggle_dark, 'Ctrl+D', checkable=True,
                           checked=self.theme is DARK)
@@ -256,9 +259,16 @@ class MainWindow(QMainWindow):
         button.setMenu(menu)
         return button
 
-    def _next_frame(self):
-        if self.panel.frame_button.isEnabled():
-            self.molecule.next_frame()
+    def _enable_next_frame(self):
+        """Locked, the atoms are stored in the standard axes: no other orientation."""
+        locked = self.molecule.locked_group and not self.molecule.displacing
+        self.frame_action.setEnabled(not locked and self.molecule.analysis().frame_count > 1)
+
+    def next_unit(self):
+        number, count = self.molecule.next_unit()
+        self.statusBar().showMessage(
+            f'asymmetric unit {number} of {count}' if count > 1
+            else 'there is only one asymmetric unit', 4000)
 
     def _image_style_chosen(self, style):
         """Handles a choice from the menu or a shortcut;

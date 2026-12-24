@@ -52,6 +52,7 @@ class Molecule:
         self.tol = 0.10                         # Å, symmetry detection
         self.chosen_group: str | None = None    # description group picked by the user
         self.frame_index = 0
+        self.unit_operation = 0     # the asymmetric unit shown: its image under this operation
         self.locked_group: str | None = None
         self.electronic_group: str | None = None    # forced lower group, kept for export
         self.unique_atoms: list[Atom] = []
@@ -72,8 +73,8 @@ class Molecule:
 
     # ------------------------------------------------------------------ undo
     _STATE = ('atoms', 'locked_group', 'unique_atoms', 'image_of', 'chosen_group',
-              'frame_index', 'electronic_group', 'reference', 'reference_group', 'irrep_lock',
-              'irrep_choice', 'constraints', 'groups', 'fixed')
+              'frame_index', 'unit_operation', 'electronic_group', 'reference',
+              'reference_group', 'irrep_lock', 'irrep_choice', 'constraints', 'groups', 'fixed')
 
     def _snapshot(self):
         return copy.deepcopy({name: getattr(self, name) for name in self._STATE})
@@ -119,11 +120,15 @@ class Molecule:
         if self._analysis is None:
             if self.displacing:     # exact reference: any displacement lowers the group
                 self._analysis = analyze(self.atoms, self.DISPLACEMENT_TOL, self.chosen_group,
-                                         self.frame_index)
+                                         self.frame_index, unit_operation=self.unit_operation)
+            elif self.locked_group:     # the unique atoms: the images under the identity
+                self._analysis = analyze(
+                    self.atoms, self.tol, locked_group=self.locked_group,
+                    perms=self._image_perms(), unit_operation=self.unit_operation,
+                    unique=[i for i, (_, g) in enumerate(self.image_of) if g == 0])
             else:
                 self._analysis = analyze(self.atoms, self.tol, self.chosen_group,
-                                         self.frame_index, self.locked_group,
-                                         self._image_perms() if self.locked_group else None)
+                                         self.frame_index, unit_operation=self.unit_operation)
         return self._analysis
 
     def reference_analysis(self):
@@ -179,7 +184,7 @@ class Molecule:
             self.push_undo()
         atoms = [copy.deepcopy(a) for a in atoms]
         self.reference, self.irrep_choice, self._reference_result = None, {}, None
-        self.chosen_group, self.frame_index = None, 0
+        self._describe_in(None)
         self.constraints, self.groups, self.fixed = [], [], []
         self.electronic_group = electronic_group
         self.locked_group = locked_group
@@ -519,13 +524,13 @@ class Molecule:
         else the geometry block is read in ``name`` (force_group).
         Returns how far the atoms moved (Å)."""
         if self.displacing:
-            self.chosen_group, self.frame_index = name, 0
+            self._describe_in(name)
             self.changed()
             return 0.0
         if name == self.locked_group:
             return 0.0
         if not self.locked_group and name in self.analysis().group_choices:
-            self.chosen_group, self.frame_index = name, 0
+            self._describe_in(name)
             self.changed()
             return 0.0
         if self.atoms:      # the atoms fit the group within the tolerance: snap them in
@@ -539,7 +544,7 @@ class Molecule:
                         atom.position = x
                     self._lock_into(result)
                 else:
-                    self.chosen_group, self.frame_index = name, 0
+                    self._describe_in(name)
                 self.changed()
                 return moved
         return self.force_group(name)
@@ -564,7 +569,8 @@ class Molecule:
             images += [(atom, q) for _, q, _, _ in sym.expand([(None, x)], ops)]
         self.push_undo()
         self.unique_atoms = kept
-        self.locked_group, self.chosen_group, self.frame_index = name, None, 0
+        self.locked_group = name
+        self._describe_in(None)
         self._expand()
         self._renumber(positions, reach=self.SNAP)
         self.changed()
@@ -589,7 +595,7 @@ class Molecule:
         """Returns (unique atoms (copies), positions of all atoms) in the standard frame
         of the current group."""
         if self.locked_group and not self.displacing:
-            return [copy.deepcopy(a) for a in self.unique_atoms], self.positions
+            return [copy.deepcopy(self.atoms[u]) for u in self.analysis().unique], self.positions
         if not self.atoms:
             return [], self.positions
         return self._in_frame_of(self.analysis())
@@ -599,9 +605,40 @@ class Molecule:
         coords = standard_coordinates(self.positions, result)
         return [self.atoms[u].moved_to(coords[u]) for u in result.unique], coords
 
+    def _describe_in(self, name):
+        """Chooses the description group (None: the highest),
+        in its first frame and with its first asymmetric unit."""
+        self.chosen_group, self.frame_index, self.unit_operation = name, 0, 0
+
     def next_frame(self):
+        """Goes to the next orientation of the group's axes."""
         self.frame_index += 1
+        self.unit_operation = 0
         self.changed()
+
+    def units(self):
+        """Returns the distinct asymmetric units as {atoms: operation that makes it from
+        the first one}; every image of an atom is in one of them."""
+        result = self.analysis()
+        if result.perms is None or not self.atoms:
+            return {frozenset(result.unique): 0}
+        shown = self.unit_operation % len(result.perms)
+        first = result.perms[shown].argsort()[result.unique]
+        units = {}
+        for g, image in enumerate(result.perms):
+            units.setdefault(frozenset(image[first].tolist()), g)
+        return units
+
+    def next_unit(self):
+        """Goes to the next asymmetric unit: other images of the unique atoms, same frame;
+        after the last comes the first.
+        Returns (number of the unit now shown, how many there are)."""
+        units = self.units()
+        k = (list(units).index(frozenset(self.analysis().unique)) + 1) % len(units)
+        if len(units) > 1:
+            self.unit_operation = list(units.values())[k]
+            self.changed()
+        return k + 1, len(units)
 
     def set_tolerance(self, tol):
         self.tol = tol
@@ -622,7 +659,8 @@ class Molecule:
             return True
         if not on:
             self.push_undo()
-            self.locked_group = self.chosen_group = None
+            self.locked_group = None
+            self._describe_in(None)
             self.changed()
             return True
         result = self.analysis()
@@ -636,7 +674,8 @@ class Molecule:
     def _lock_into(self, result):
         """Locks the group of ``result`` (an analysis of the current atoms)."""
         self.unique_atoms, coords = self._in_frame_of(result)
-        self.locked_group, self.chosen_group, self.frame_index = result.description_group, None, 0
+        self.locked_group = result.description_group
+        self._describe_in(None)
         self._expand()
         self._renumber(coords, reach=self.SNAP)
 
@@ -657,7 +696,7 @@ class Molecule:
         self.reference_group = result.description_group
         self.irrep_lock = bool(self.locked_group)
         self.irrep_choice = {}
-        self.chosen_group, self.frame_index = None, 0
+        self._describe_in(None)
         self._reference_result = None
         self.changed()
         return True
@@ -669,7 +708,7 @@ class Molecule:
         self.push_undo()
         self.atoms = self.reference
         self.reference = None
-        self.chosen_group, self.frame_index = None, 0
+        self._describe_in(None)
         self._reference_result = None
         self.changed()
 

@@ -42,12 +42,15 @@ class Analysis:
 
 
 def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None,
-            perms=None):
+            perms=None, unique=None, unit_operation=0):
     """Analyses ``atoms`` (a list of Atom).
 
     locked_group: the positions are already exact and in this group's standard
     frame, centred at the origin (the molecule's locked mode).
     perms: the atom permutation of each of its operations, if known.
+    unique: the locked mode's representative atom of each orbit.
+    unit_operation: the operation whose image of the asymmetric unit is described
+    (see Molecule.next_unit).
     """
     result = Analysis()
     if not atoms:
@@ -90,16 +93,17 @@ def analyze(atoms, tol=0.1, chosen_group=None, frame_index=0, locked_group=None,
         return result
     result.perms = perms
     result.orbit = sym.orbits(perms)
-    symmetrized = sym.symmetrize(centred, perms, operations)
     _site_groups_and_irreps(result)
-    if not locked_group:
-        shift = _origin_shift(result, symmetrized)
-        result.centre = result.centre + shift
-        symmetrized = symmetrized - shift
-        flips = SIGN_FLIPS
+    if unique is not None:
+        result.unique = list(unique)
     else:
-        flips = SIGN_FLIPS[:1]
-    _choose_representatives(result, symmetrized, flips)
+        symmetrized = sym.symmetrize(centred, perms, operations)
+        shift = np.zeros(3) if locked_group else _origin_shift(result, symmetrized)
+        result.centre = result.centre + shift
+        _choose_representatives(result, symmetrized - shift,
+                                SIGN_FLIPS[:1] if locked_group else SIGN_FLIPS)
+    image = perms[unit_operation % len(perms)]
+    result.unique = [int(image[u]) for u in result.unique]
     return result
 
 

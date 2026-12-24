@@ -1041,3 +1041,23 @@ def test_label_box_still_picks_the_brush(moving_water):
     type_label(window, 'Cl')
     assert window.canvas.brush.label == 'Cl' and window.canvas.tool == 'draw'
     assert labels(window) == ['O', 'H', 'H']
+
+
+@pytest.mark.parametrize('locked', [False, True])
+def test_unit_button_shows_the_next_asymmetric_unit(window, locked):
+    window.load_preset('Methane (Td)')
+    window.molecule.lock(locked)
+    window.canvas.show['images'] = 'hidden'
+    shown = []
+    for k in (2, 3, 4, 1):
+        window.panel.refresh()
+        window.panel.unit_button.click()
+        assert window.statusBar().currentMessage() == f'asymmetric unit {k} of 4'
+        shown.append(frozenset(range(5)) - window.canvas.hidden_atoms())
+    assert len(set(shown)) == 4
+    window._enable_next_frame()
+    assert window.frame_action.isEnabled() is not locked
+    window.molecule.lock(False)
+    window.molecule.choose_group('C1')
+    window.panel.refresh()
+    assert not window.panel.unit_button.isEnabled()

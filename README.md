@@ -38,7 +38,7 @@ tool are listed in the corner of the view.
 
 - **Choose a group.** "describe in" lists the subgroups that fit; 
 All other groups are listed by family; choosing one of those moves the atoms into it. 
-**⟳ frame** (5) switches between equivalent orientations; "tol" is the tolerance of the detection.
+**⟳ unit** (5) shows the next asymmetric unit (other images of the unique atoms); View ▾ → *Next orientation of the axes* switches between equivalent orientations; "tol" is the tolerance of the detection.
 - **Draw on an atom**: the cursor's place on the ball picks the direction of the new bond. It snaps to symmetry axes, ideal bond angles (tetrahedral, trigonal, staggered, eclipsed) and whole fractions of a turn, with points in between where these are few; in the middle of the ball, Ocellus chooses.
 Ctrl puts the new atom on the same kind of site, further out, so its orbit spans the same irreps; Alt puts it where the irreps differ. Dragging from the atom aims freely.
 - **Lock** (L): edit one atom and its images follow. An atom that leaves its plane or axis gets more images; 

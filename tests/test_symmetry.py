@@ -294,3 +294,52 @@ def test_nearest_atoms_against_plain_loops():
                 assert near[i] == j
                 found += 1
     assert found > 200
+
+
+# -------------------------------------------------------------- asymmetric units
+@pytest.mark.parametrize('locked', [False, True])
+@pytest.mark.parametrize('preset, group, count', [
+    ('Water (C2v)', None, 2), ('Methane (Td)', None, 4), ('Methane (Td)', 'C1', 1),
+    ('Benzene (D6h)', None, 6), ('Benzene (D6h)', 'Ci', 2), ('SF6 (Oh)', None, 6)])
+def test_next_unit_shows_every_unit_once(preset, group, count, locked):
+    """Counts by hand: with one orbit of n atoms off the centre there are n units;
+    benzene's H follow their C."""
+    from ocellus.molecule import Molecule
+    m = Molecule()
+    m.set_atoms(presets.PRESETS[preset]())
+    if group:
+        m.choose_group(group)
+    m.lock(locked)
+    before, frame = m.positions, m.analysis().frame
+    labels = [a.label for a in m.atoms]
+    start, seen = m.analysis().unique, []
+    for k in range(count):
+        number, total = m.next_unit()
+        result = m.analysis()
+        seen.append(frozenset(result.unique))
+        assert (number, total) == ((k + 1) % count + 1, count)
+        assert sorted(result.orbit[result.unique]) == list(range(result.orbit.max() + 1))
+        assert np.array_equal(m.positions, before) and np.allclose(result.frame, frame)
+        # the exported block generates the same molecule
+        name, block = m.unique_atom_block()
+        read = Molecule()
+        read.set_atoms([Atom.from_label(label, x) for label, x in block], locked_group=name)
+        assert sorted(a.label for a in read.atoms) == sorted(labels)
+        distances = [np.sort(np.linalg.norm(x[:, None] - x[None], axis=2).ravel())
+                     for x in (read.positions, before)]
+        assert np.allclose(*distances, atol=0.02)
+    assert len(set(seen)) == count
+    assert set().union(*seen) == set(range(len(m.atoms)))
+    assert m.analysis().unique == start
+
+
+def test_locked_block_keeps_the_unique_atoms_as_given():
+    """The atoms shown as unique are those of the block, also with negative coordinates."""
+    from ocellus.molecule import Molecule
+    m = Molecule()
+    given = [Atom('O', None, [0, 0, 0]), Atom('H', None, [-0.757, 0, -0.587])]
+    m.set_atoms(given, locked_group='C2v')
+    shown = [m.atoms[u].position for u in m.analysis().unique]
+    assert np.allclose(shown, [a.position for a in given])
+    m.next_unit()
+    assert np.allclose(m.unique_atom_block()[1][1][1], [0.757, 0, -0.587])

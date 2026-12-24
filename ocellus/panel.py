@@ -175,16 +175,16 @@ class Panel(QWidget):
                                      'group, to force the atoms into it (this locks)')
         self.group_menu = QMenu(self.group_button)
         self.group_button.setMenu(self.group_menu)
-        self.frame_button = QPushButton('⟳ frame')
-        self.frame_button.setToolTip('Next equivalent orientation of the standard frame  [5]')
-        self.frame_button.clicked.connect(self.molecule.next_frame)
+        self.unit_button = QPushButton('⟳ unit')
+        self.unit_button.setToolTip('Next asymmetric unit: other images of the unique atoms  [5]')
+        self.unit_button.clicked.connect(self.main_window.next_unit)
         self.tolerance = QDoubleSpinBox(decimals=3, minimum=0.001, maximum=0.8, singleStep=0.01)
         self.tolerance.setValue(self.molecule.tol)
         self.tolerance.setButtonSymbols(QAbstractSpinBox.NoButtons)    # wheel and arrows
         self.tolerance.setToolTip('Tolerance of the symmetry detection')
         self.tolerance.setKeyboardTracking(False)    # applied on Enter, not per keystroke
         self.tolerance.valueChanged.connect(self.molecule.set_tolerance)
-        layout.addLayout(self._row(QLabel('describe in'), self.group_button, self.frame_button,
+        layout.addLayout(self._row(QLabel('describe in'), self.group_button, self.unit_button,
                                    None, QLabel('tol Å'), self.tolerance))
         return card
 
@@ -290,13 +290,12 @@ class Panel(QWidget):
     # ---------------------------------------------------------------- refresh
     def refresh(self):
         molecule, result = self.molecule, self.molecule.analysis()
-        locked = bool(molecule.locked_group)
         self._updating = True
         self.group_label.setText(group_html(result.description_group))
         self.details.setText(self._details_html(result))
         self._show_lock()
         self._fill_group_box(result)
-        self.frame_button.setEnabled(not locked and result.frame_count > 1)
+        self.unit_button.setEnabled(len(molecule.units()) > 1)
         if result.description_group != self._table_group:
             self._fill_character_table(result.description_group)
         self._fill_tree(result)
